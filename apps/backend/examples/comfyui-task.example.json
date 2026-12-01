@@ -1,0 +1,15 @@
+{
+  "task_type": "comfyui_workflow",
+  "execution_mode": "local",
+  "payload": {
+    "workflow": {
+      "1": {
+        "class_type": "CheckpointLoaderSimple",
+        "inputs": {
+          "ckpt_name": "YOUR_CHECKPOINT.safetensors"
+        }
+      }
+    },
+    "timeout_seconds": 1800
+  }
+}

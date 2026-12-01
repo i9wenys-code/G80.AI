@@ -1,0 +1,85 @@
+# ---- 运行数据：活库、媒体、备份、日志一律不进仓库 ----
+# 这一行是开源前最要紧的一条：data\ 里是真实的剧本、资产和成片，
+# 早先的 .gitignore 只写了 data/app.db（旧原型的位置），打包版的
+# build\runtime\backend\data 完全没被覆盖。
+data/
+**/data/
+*.db
+*.db-wal
+*.db-shm
+
+# 后端运行时目录（打包版 / 便携版）
+build/
+dist/
+release/
+runtime/
+
+# ---- 依赖与工具链 ----
+node_modules/
+.pydeps/
+.tools/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# ---- 构建与测试产物 ----
+apps/backend/build/
+apps/backend/build-worker/
+apps/backend/dist/
+apps/backend/artifacts/
+# 注意：gitignore 的 ** 只跨目录，不匹配空段，所以 bin/ obj/ 要单独写。
+apps/desktop/80era.Desktop/bin/
+apps/desktop/80era.Desktop/obj/
+**/bin/
+**/obj/
+apps/web/dist/
+apps/web/*.tsbuildinfo
+# 桌面壳里的 wwwroot 与 runtime 是发布时从 apps/web 与后端产物拷进来的，源码仓不存
+apps/desktop/80era.Desktop/wwwroot/
+apps/desktop/80era.Desktop/runtime/
+artifacts/
+.pytest_cache/
+.pytest-basetemp/
+*test-data*/
+.coverage
+htmlcov/
+
+# ---- 备份与试验现场 ----
+._*
+.backup/
+.buildtmp/
+.tmpbuild/
+.pytest-probe/
+# 脚本跑完留下的现场记录
+.last_*
+.e2e_*
+*.log
+*.bak
+*.bak-*
+*.old-*
+*_stale*
+dist.*
+tmp*/
+tmp[a-z0-9_]*/
+_restore_drills/
+
+# ---- 环境与凭据 ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+desktop.json
+
+# ---- 用户创作内容 ----
+定妆图/
+workspace/
+objects/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

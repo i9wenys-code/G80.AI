@@ -1,0 +1,473 @@
+{
+  "modules": [
+    {
+      "path": "/projects",
+      "name": "项目管理",
+      "group": "projects",
+      "status": "主线",
+      "purpose": "项目加载、归档、可恢复回收与恢复加载",
+      "output": "独立项目空间",
+      "decision": "项目回收站先预览、输入名称确认并备份；保留关联数据，不释放磁盘空间。归档项目也可加载。"
+    },
+    {
+      "path": "/agents",
+      "name": "Agent制作中心",
+      "group": "creation",
+      "status": "主线",
+      "purpose": "编剧、美术、导演、制片、分段视觉复核、视频扫描与本地数字人",
+      "output": "已确认分集、资产、导演卡、分镜、试拍交接和抽样审阅报告",
+      "decision": "逐步人工确认；全片按连续时间区间保存视觉样本、问题和返工记录，声音与帧间动作不在自动范围内。默认本地，数字人支持参考图＋短音频驱动生成，嘴型需人工审片；不支持已有视频后期修口型。"
+    },
+    {
+      "path": "/story",
+      "name": "小说与剧本",
+      "group": "creation",
+      "status": "主线",
+      "purpose": "原稿导入、故事分析、模型改编、草稿保存",
+      "output": "导入原稿与改编草稿",
+      "decision": "保留；草稿确认后导入独立分集，不与正式剧本重复维护"
+    },
+    {
+      "path": "/project-files",
+      "name": "分集文件与版本",
+      "group": "creation",
+      "status": "主线",
+      "purpose": "单集正文、固定资产引用、实际素材关联与含媒体的统一版本导出",
+      "output": "正式分集与发布快照",
+      "decision": "06/07支持明确关联且纳入交付的真实文件；未选择时仅文档，缺失或变化会停止发布。旧版按名称素材不自动猜测归属。"
+    },
+    {
+      "path": "/director",
+      "name": "导演工作台",
+      "group": "creation",
+      "status": "主线",
+      "purpose": "创作阐述、单集导演卡、变更预览与人工确认",
+      "output": "导演方案与变更记录",
+      "decision": "保留；不直接改写剧情或解锁资产，尚非自动导演审片"
+    },
+    {
+      "path": "/assets",
+      "name": "角色 / 场景 / 道具",
+      "group": "assets",
+      "status": "主线",
+      "purpose": "项目/全局资产、修订、锁定、参考图及镜头绑定",
+      "output": "设定基准与固定编号",
+      "decision": "作为资产设定主库；全局资产需主动引用"
+    },
+    {
+      "path": "/asset-vault",
+      "name": "媒体素材与历史版本",
+      "group": "assets",
+      "status": "专用",
+      "purpose": "登记图片、视频、音频、文档及历史修订",
+      "output": "实际媒体档案",
+      "decision": "与设定库职责不同；旧工具需手选项目，不自动纳入版本包"
+    },
+    {
+      "path": "/storyboards",
+      "name": "分集与分镜",
+      "group": "production",
+      "status": "主线",
+      "purpose": "叙事分镜、镜头编辑、资产绑定、能力建议与代表选镜",
+      "output": "已保存分镜与试拍选择",
+      "decision": "只保留一个菜单；正式镜数不固定为六镜"
+    },
+    {
+      "path": "/trial-production",
+      "name": "代表镜头与试生产",
+      "group": "production",
+      "status": "主线",
+      "purpose": "明确选1～10镜代表试拍或常规5～10镜；逐镜素材与成片检查",
+      "output": "试拍草稿和实际运行产物",
+      "decision": "主生成入口；创建草稿不会运行，AI/合成、运镜/i2v须明确选择"
+    },
+    {
+      "path": "/batch-queue",
+      "name": "批量生产队列",
+      "group": "production",
+      "status": "条件可用",
+      "purpose": "按模板与规格排队生产、记录结果及失败项",
+      "output": "批次任务与产物记录",
+      "decision": "保留；不能把代表试拍通过当作所有集已验收，部分模板仍为Ken Burns"
+    },
+    {
+      "path": "/tasks",
+      "name": "任务中心",
+      "group": "production",
+      "status": "专用",
+      "purpose": "查询、取消、重试通用Worker任务",
+      "output": "通用任务状态",
+      "decision": "与试生产/整集任务记录分别管理，并非覆盖所有专用队列"
+    },
+    {
+      "path": "/editor",
+      "name": "剪辑时间轴",
+      "group": "delivery",
+      "status": "条件可用",
+      "purpose": "导入媒体、排列音视频字幕、保存时间轴并提交FFmpeg渲染",
+      "output": "时间轴与渲染结果",
+      "decision": "独立旧工具按项目名称保存；需手填正确名称，尚无完整自动恢复与媒体归集"
+    },
+    {
+      "path": "/quality",
+      "name": "质量检查与人工审看",
+      "group": "delivery",
+      "status": "条件可用",
+      "purpose": "质量记录、技术问题与人工审核",
+      "output": "质量检查记录",
+      "decision": "不等于知名导演自动审片；观众情绪和表演仍需人工看成片"
+    },
+    {
+      "path": "/publish",
+      "name": "交付版本与发布资料",
+      "group": "delivery",
+      "status": "专用",
+      "purpose": "整理交付版本、标识、素材授权与发布资料",
+      "output": "发布准备记录",
+      "decision": "「交付版本」指这一版对外交付的成片与清单，与项目文件的中间版本不同；不代表已经发布到外部平台"
+    },
+    {
+      "path": "/handoff",
+      "name": "交接确认单",
+      "group": "delivery",
+      "status": "主线",
+      "purpose": "把资产锁定、导演卡、分镜、质检进度与修改单汇总成一页，留三级签字栏",
+      "output": "可打印/可导出的交接确认单",
+      "decision": "只读汇总，不新增状态；未完成项如实列出，签字栏留空由人工签署，系统不代签"
+    },
+    {
+      "path": "/archive",
+      "name": "长期归档与快照",
+      "group": "delivery",
+      "status": "专用",
+      "purpose": "项目目录快照、长期归档与检查",
+      "output": "归档记录",
+      "decision": "「长期归档」是冷存快照，与项目完成状态及整库备份不同，不替代备份"
+    },
+    {
+      "path": "/backup",
+      "name": "备份与恢复",
+      "group": "delivery",
+      "status": "专用",
+      "purpose": "数据库与配置备份、恢复检查",
+      "output": "恢复用备份文件",
+      "decision": "保留；版本ZIP不包含完整工作台数据，恢复前先保留当前备份"
+    },
+    {
+      "path": "/models",
+      "name": "模型中心",
+      "group": "system",
+      "status": "专用",
+      "purpose": "模型/工作流登记、来源、启用及检测",
+      "output": "模型配置目录",
+      "decision": "登记不等于模型可运行或云端适配器已实现"
+    },
+    {
+      "path": "/runtime",
+      "name": "本地 / 云端引擎",
+      "group": "system",
+      "status": "专用",
+      "purpose": "Provider地址、模型与运行模式配置",
+      "output": "运行时配置",
+      "decision": "与模型登记互补；本地正文留在回环服务，云端须逐次授权"
+    },
+    {
+      "path": "/engine-test",
+      "name": "连接测试",
+      "group": "system",
+      "status": "专用",
+      "purpose": "检查模型服务和连接状态",
+      "output": "连接检测结果",
+      "decision": "连接成功不等于整条生成工作流已验收"
+    },
+    {
+      "path": "/launcher",
+      "name": "启动控制台",
+      "group": "system",
+      "status": "专用",
+      "purpose": "查看与管理服务启动配置",
+      "output": "服务启动信息",
+      "decision": "检查API、Worker、本机模型与ComfyUI；仅启动需要的服务"
+    },
+    {
+      "path": "/workstation",
+      "name": "Windows环境管理",
+      "group": "system",
+      "status": "专用",
+      "purpose": "Windows代理、工具和设备环境信息",
+      "output": "本机环境检测",
+      "decision": "保留；检测结果以实际本机代理与权限为准"
+    },
+    {
+      "path": "/settings",
+      "name": "工作台偏好",
+      "group": "system",
+      "status": "专用",
+      "purpose": "运行模式和隐私偏好",
+      "output": "基础设置",
+      "decision": "保留；具体任务仍使用自身的执行模式与授权"
+    },
+    {
+      "path": "/production",
+      "name": "旧全流程编排",
+      "group": "advanced",
+      "status": "旧专用",
+      "purpose": "按步骤登记生产运行、审批与派发",
+      "output": "旧生产运行记录",
+      "decision": "从主线移至高级工具；不与九阶段人工检查点混为一套进度"
+    },
+    {
+      "path": "/episode-pipeline",
+      "name": "单集门禁管线",
+      "group": "advanced",
+      "status": "旧专用",
+      "purpose": "单集阶段门禁、手工登记产物与部分任务派发",
+      "output": "管线阶段记录",
+      "decision": "从主线移至高级工具；部分阶段必须到专业模块执行后登记"
+    },
+    {
+      "path": "/batch-production",
+      "name": "多项目批次规划",
+      "group": "advanced",
+      "status": "专用",
+      "purpose": "批量规划多项目分集与管线",
+      "output": "批次规划记录",
+      "decision": "与执行队列不同，不自动把旧计划迁移为新版分集"
+    },
+    {
+      "path": "/continuity",
+      "name": "历史连续性档案",
+      "group": "advanced",
+      "status": "旧专用",
+      "purpose": "旧角色档案、镜头关联与连续性检查",
+      "output": "独立连续性档案",
+      "decision": "与新版视觉资产库不是同一底座；保留历史入口，避免重复建库"
+    },
+    {
+      "path": "/quick-test",
+      "name": "5秒环境测试片",
+      "group": "advanced",
+      "status": "测试",
+      "purpose": "本机文生图、可选配音、FFmpeg短片验证",
+      "output": "真实短片或明确失败",
+      "decision": "用于检测环境，不是作品正式剧本"
+    },
+    {
+      "path": "/full-episode",
+      "name": "6镜运镜样片",
+      "group": "advanced",
+      "status": "测试",
+      "purpose": "逐镜文生图与Ken Burns运镜合成",
+      "output": "模板样片",
+      "decision": "明确标为测试；不是正式整集或模型图生视频"
+    },
+    {
+      "path": "/local-ai",
+      "name": "本地AI环境检测",
+      "group": "advanced",
+      "status": "诊断",
+      "purpose": "检查本地引擎、依赖和环境",
+      "output": "检测结果",
+      "decision": "集中到高级诊断，不自动安装所有模型"
+    },
+    {
+      "path": "/performance",
+      "name": "性能与异常恢复",
+      "group": "advanced",
+      "status": "诊断",
+      "purpose": "性能信息、异常记录与恢复检查",
+      "output": "诊断记录",
+      "decision": "不保证所有生产任务可自动断点续跑"
+    },
+    {
+      "path": "/production-acceptance",
+      "name": "媒体实机验收",
+      "group": "advanced",
+      "status": "验收",
+      "purpose": "对实际媒体执行技术验收",
+      "output": "ffprobe等技术证据",
+      "decision": "只证明技术项，不证明剧情与表演质量"
+    },
+    {
+      "path": "/acceptance",
+      "name": "整集流程验收",
+      "group": "advanced",
+      "status": "验收",
+      "purpose": "汇总整集生产与阶段证据",
+      "output": "整集验收记录",
+      "decision": "与技术验收、导演人工审看区分，按实际证据判断"
+    },
+    {
+      "path": "/release-readiness",
+      "name": "软件发行检查",
+      "group": "advanced",
+      "status": "验收",
+      "purpose": "软件安装、环境、签名等发行清单",
+      "output": "软件发行准备清单",
+      "decision": "这是工作台软件发行检查，不是作品发行按钮"
+    },
+    {
+      "path": "/integration-tests",
+      "name": "集成测试",
+      "group": "advanced",
+      "status": "诊断",
+      "purpose": "检查系统集成接口与证据",
+      "output": "集成检查结果",
+      "decision": "保留开发验收入口，不纳入日常制作必经步骤"
+    },
+    {
+      "path": "/deployment",
+      "name": "软件部署与更新",
+      "group": "advanced",
+      "status": "条件可用",
+      "purpose": "部署检查与更新配置",
+      "output": "软件部署信息",
+      "decision": "不是作品交付；更新执行取决于实际桌面代理，不承诺自动发布"
+    },
+    {
+      "path": "/model-orchestration",
+      "name": "模型路由规划",
+      "group": "advanced",
+      "status": "专用",
+      "purpose": "按模态登记、推荐和检测模型路由",
+      "output": "模型路由记录",
+      "decision": "不是实际GPU调度；云端登记不等于付费模型调用已接通"
+    },
+    {
+      "path": "/orchestration",
+      "name": "自动化编排规划",
+      "group": "advanced",
+      "status": "专用",
+      "purpose": "自动化生产计划与调度记录",
+      "output": "编排计划",
+      "decision": "与手工检查点、实际执行队列分别保留，不宣传全自动闭环"
+    },
+    {
+      "path": "/gpu-scheduler",
+      "name": "GPU显存调度",
+      "group": "advanced",
+      "status": "专用",
+      "purpose": "显存准入、跨API与Worker的本地请求串行及未知请求核对",
+      "output": "资源调度记录",
+      "decision": "主要本地执行入口共享进程锁；不接管其他软件、不强制取消服务端任务、不保证无OOM。"
+    },
+    {
+      "path": "/concurrency",
+      "name": "并发生成控制",
+      "group": "advanced",
+      "status": "专用",
+      "purpose": "并发配置与任务控制信息",
+      "output": "并发配置",
+      "decision": "本机16GB等资源约束以实测为准，不默认开启高并发"
+    },
+    {
+      "path": "/voice",
+      "name": "独立配音与口型页",
+      "group": "advanced",
+      "status": "受限",
+      "purpose": "旧配音工程、Piper本地TTS与口型表单",
+      "output": "语音工程或任务",
+      "decision": "本地Piper需配置；云端TTS与旧视频后期修口型未实现，参考图＋音频驱动在Agent中心；Qwen3-TTS走试生产"
+    },
+    {
+      "path": "/image",
+      "name": "旧独立图片页",
+      "group": "retired",
+      "status": "已移除",
+      "purpose": "原表单请求未注册的images/generate接口",
+      "output": "无可用生成闭环",
+      "decision": "删除失效表单；旧路由说明后引导至镜头试生产"
+    },
+    {
+      "path": "/video",
+      "name": "旧独立视频页",
+      "group": "retired",
+      "status": "已移除",
+      "purpose": "原表单请求未注册的videos/generate接口",
+      "output": "无可用生成闭环",
+      "decision": "删除失效表单；真正视频工作流在试生产中预检执行"
+    },
+    {
+      "path": "/comfyui",
+      "name": "旧ComfyUI联调页",
+      "group": "retired",
+      "status": "已移除",
+      "purpose": "原表单请求未注册的images/comfyui/submit接口",
+      "output": "无可用提交闭环",
+      "decision": "删除失效表单；环境测试转5秒测试片，正式任务转试生产"
+    },
+    {
+      "path": "/video-engine",
+      "name": "旧视频基准页",
+      "group": "retired",
+      "status": "已移除",
+      "purpose": "原表单请求未注册的videos/benchmark/submit接口",
+      "output": "无可用提交闭环",
+      "decision": "删除失效表单；保留兼容说明，不误删上传媒体"
+    }
+  ],
+  "stages": [
+    {
+      "title": "新建作品",
+      "path": "/projects",
+      "action": "选择短剧、漫剧或视频，填写名称与制作目标；不同作品建立不同项目。",
+      "result": "独立作品空间与当前项目指针"
+    },
+    {
+      "title": "导入与整理",
+      "path": "/story",
+      "action": "导入原稿并检查章节、集号与附录；改编草稿先核对保存，再在分集文件中人工确认导入。",
+      "result": "每集独立正文；集数由实际原稿决定"
+    },
+    {
+      "title": "建立资产",
+      "path": "/assets",
+      "action": "确认角色、场景、道具及参考图；在分集文件中分配固定编号并关联本集资产。",
+      "result": "可追溯的资产修订与锁定基准"
+    },
+    {
+      "title": "剧本定稿与导演卡",
+      "path": "/director",
+      "action": "在分集文件中定稿；填写并确认项目创作阐述和单集导演卡。修改已确认方案先看新旧差异。",
+      "result": "人工确认的剧本、导演方案及变更记录"
+    },
+    {
+      "title": "场次调度与分镜",
+      "path": "/storyboards",
+      "action": "选用导演卡并载入对应剧本；镜数上限不是目标。核对叙事目的、表演、视线、声音、连续性及资产绑定。",
+      "result": "已保存分镜与稳定镜头ID"
+    },
+    {
+      "title": "代表镜头试拍",
+      "path": "/trial-production",
+      "action": "从分镜页检测本机能力，勾选1～10镜并选AI/合成、运镜/i2v，先建草稿再在试生产页手动运行。",
+      "result": "已验证的少量实际镜头与制作参数"
+    },
+    {
+      "title": "正式生产",
+      "path": "/production-center",
+      "action": "按已验证方式分批执行；需要模型动作的视频必须验证真实i2v。模板队列与实际分镜并非自动互通，逐集核对输入。",
+      "result": "逐镜素材与可追踪的专用任务记录"
+    },
+    {
+      "title": "剪辑与导演人工审看",
+      "path": "/delivery-center",
+      "action": "在剪辑页填写正确项目名称并导入实际媒体；保存时间轴、渲染，结合技术检查逐镜审看剧情、人物、声音和字幕。",
+      "result": "经过人工审看的真实成片与问题记录"
+    },
+    {
+      "title": "发布与归档",
+      "path": "/project-files",
+      "action": "发布统一版本，可选只读合并审阅版；下载并检查文档ZIP，另行归集媒体/成片，再备份数据库并完成归档。",
+      "result": "文档版本包、成片交付与可恢复备份"
+    }
+  ],
+  "decisions": [
+    "主项目保持WPF + React + FastAPI/Worker；根目录旧工程按交付约定保留，不进行破坏性合并。",
+    "整合的是导航、入口、说明和主流程；独立后台账本不做未经验证的数据迁移。",
+    "删除无引用AssetStudio、未使用Models占位函数和demoProjects定义；删除4个没有后端提交接口的独立表单，旧路由保留说明。",
+    "保留实际数据、历史版本和仍在使用的专业工具；高级工具与正式主线分开展示。",
+    "首页与项目进度统一为九阶段；导演工作嵌入定稿、分镜、试拍和审看。",
+    "清理被新版遮蔽的旧Provider状态路由；保留凭据库感知的新版状态实现，并增加路由唯一性检查。"
+  ]
+}
