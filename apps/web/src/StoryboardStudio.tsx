@@ -498,6 +498,7 @@ function StoryboardProject(){
       {message&&<div className={messageTone==='warn'?'analysis-message warn':'analysis-message'}>
         {messageTone==='warn'?<AlertTriangle size={14}/>:<CheckCircle2 size={14}/>}
         <span>{message}</span>
+        {messageTone==='warn'&&/导演卡|创作阐述/.test(message)&&<Link to="/director">去导演工作台核对并重封</Link>}
       </div>}
     </div>
 

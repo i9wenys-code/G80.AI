@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 from typing import Any
@@ -36,6 +38,11 @@ _STATUS_LABEL = {"ok": "已完成", "warn": "待补", "missing": "未完成"}
 # 修改单状态由任务中心推进（D5 不解耦），确认单只做翻译，不改状态。
 _TASK_STATUS = {"planned": "待处理", "running": "处理中", "succeeded": "已完成",
                 "failed": "失败", "cancelled": "已取消"}
+_ASSET_STATUS_LABEL = {"draft": "草稿", "confirmed": "已确认", "locked": "已锁定", "archived": "已归档"}
+# 资产清单 CSV 的列：一张表回答「交付的这一版里，每个资产用哪张图、审到哪一步」。
+# 保持中文表头，是因为这张表最后是给人看的（Excel 打开后直接核）。
+ASSET_CSV_HEADERS = ["资产 ID", "资产名称", "类型", "编号", "状态", "版本", "当前图",
+                     "图片数", "待审核", "已通过", "已锁定", "所属作品", "是否共享"]
 
 
 def _safe(value: Any, limit: int = 80) -> str:
@@ -70,6 +77,82 @@ def _asset_images(asset: Any) -> int:
     elif isinstance(images, str) and images.strip():
         count += 1
     return count
+
+
+def asset_rows(con, project_id: str) -> list[dict[str, Any]]:
+    """交付清单的一行 = 一个资产：状态、版本、当前图、图片审核情况、归属。
+
+    口径与确认单第二节一致：本项目资产 + 被本项目引用的全局资产，归档的不列。
+    共享资产（属于别的作品）单独标出来——图在原作品，本单不重复算，也不在这里补。
+    """
+    from app.asset_images import TYPE_LABELS
+    from app.asset_overview import is_shared
+
+    assets = con.execute(
+        "SELECT * FROM visual_assets WHERE status<>'archived'"
+        " AND (project_id=? OR (scope='global' AND id IN"
+        "      (SELECT asset_id FROM visual_asset_refs WHERE project_id=?)))"
+        " ORDER BY asset_type, created_at, id",
+        (project_id, project_id),
+    ).fetchall()
+    if not assets:
+        return []
+    names = {row["id"]: row["name"] for row in con.execute("SELECT id,name FROM projects")}
+    ids = [str(a["id"]) for a in assets]
+    stats: dict[str, dict[str, Any]] = {}
+    if con.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='asset_images'"
+    ).fetchone():
+        placeholders = ",".join("?" for _ in ids)
+        for row in con.execute(
+            "SELECT * FROM asset_images WHERE asset_id IN (" + placeholders + ")", ids
+        ):
+            slot = stats.setdefault(str(row["asset_id"]), {
+                "images": 0, "pending": 0, "approved": 0, "locked": 0, "current": ""})
+            slot["images"] += 1
+            if row["review_status"] in ("pending", "approved", "rejected"):
+                slot[row["review_status"]] += 1
+            if row["locked"]:
+                slot["locked"] += 1
+            # 当前图以档案为准；同一角度有多张时取版本号最大的那张。
+            if row["is_current"]:
+                slot["current"] = str(row["url"])
+    rows: list[dict[str, Any]] = []
+    for asset in assets:
+        slot = stats.get(str(asset["id"])) or {}
+        rows.append({
+            "asset_id": str(asset["id"]),
+            "name": str(asset["name"] or ""),
+            "type": TYPE_LABELS.get(str(asset["asset_type"]), str(asset["asset_type"])),
+            "code": str(asset["code"] or ""),
+            "status": _ASSET_STATUS_LABEL.get(str(asset["status"]), str(asset["status"])),
+            "version": int(asset["version_no"] or 0),
+            "current_url": str(slot.get("current") or asset["cover_url"] or ""),
+            "images": int(slot.get("images") or 0),
+            "pending": int(slot.get("pending") or 0),
+            "approved": int(slot.get("approved") or 0),
+            "locked": int(slot.get("locked") or 0),
+            "owner": names.get(str(asset["project_id"] or "")) or "全局资产库",
+            "shared": is_shared(asset, project_id),
+        })
+    return rows
+
+
+def render_assets_csv(rows: list[dict[str, Any]]) -> str:
+    """资产清单 CSV：UTF-8 BOM + CRLF，Excel 双击打开不乱码。
+
+    只用标准库 csv：打包后的 exe 里没有 openpyxl，不能为了导出引入依赖。
+    """
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(ASSET_CSV_HEADERS)
+    for row in rows:
+        writer.writerow([
+            row["asset_id"], row["name"], row["type"], row["code"], row["status"],
+            row["version"], row["current_url"], row["images"], row["pending"],
+            row["approved"], row["locked"], row["owner"], "是" if row["shared"] else "",
+        ])
+    return "﻿" + buffer.getvalue()
 
 
 def _qc_block(con, project_id: str, stage: str, results: list[Any]) -> dict[str, Any]:
@@ -257,6 +340,8 @@ def collect(con, project_id: str, episode_no: int | None, version: str,
     blockers = [c for c in checks if c["status"] == "missing"]
     warnings = [c for c in checks if c["status"] == "warn"]
     manifest = json.loads(chosen["manifest"] or "{}") if chosen else {}
+    # 资产清单既给页面上的表，也给 CSV 导出用；两个出口必须同源，不然客户核的对不上。
+    rows = asset_rows(con, project_id)
 
     return {
         "project": {"id": project["id"], "name": project["name"],
@@ -277,6 +362,7 @@ def collect(con, project_id: str, episode_no: int | None, version: str,
         "assets": {"total": len(assets), "locked": len(locked),
                    "characters": len(characters),
                    "with_figure": len([a for a in characters if _asset_images(a) > 0])},
+        "asset_rows": rows,
         "rework": {"total": total, "unassigned": unassigned, "open": open_count,
                    "items": [{"label": r.get("label"), "owner": r.get("owner"),
                               "item_code": r.get("item_code"), "shot_code": r.get("shot_code"),
@@ -359,6 +445,21 @@ def render(data: dict[str, Any]) -> str:
                 lines.append(f"| {_cell(fail['code'])} | {_cell(fail['shot_code'])} | {_cell(fail['episode'])}"
                              f" | {_cell(fail['note'])[:80]} | {_cell((fail['task_id'] or '')[:8]) or '未建单'} |")
         lines.append("")
+    rows = data.get("asset_rows") or []
+    if rows:
+        lines.append(f"**资产清单**：共 {len(rows)} 个资产（完整清单见同目录 CSV 导出）。")
+        lines.append("")
+        lines.append("| 名称 | 类型 | 编号 | 状态 | 版本 | 当前图 | 图片数 | 待审核 | 已通过 | 已锁定 |")
+        lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        for row in rows:
+            lines.append(
+                f"| {_cell(row['name'])} | {_cell(row['type'])} | {_cell(row['code'])}"
+                f" | {_cell(row['status'])} | v{row['version']}"
+                f" | {_cell(row['current_url'])} | {row['images']} | {row['pending']}"
+                f" | {row['approved']} | {row['locked']} |"
+            )
+        lines.append("")
+
     rework = data["rework"]
     if rework["total"]:
         lines.append(f"**修改单**：共 {rework['total']} 张，未指派 {rework['unassigned']} 张，"
@@ -392,6 +493,31 @@ def render(data: dict[str, Any]) -> str:
     lines.append("**签字顺序**：制作方确认内容与参数 → 质量审核确认清单与修改单 → 接收方确认版本与交付范围。")
     lines.append("")
     return "\n".join(lines)
+
+
+def _csv_name(data: dict[str, Any]) -> str:
+    scope = data["scope"]
+    suffix = f"_EP{scope['episode_no']:02d}" if scope["episode_no"] else "_全项目"
+    version = f"_{data['release']['version']}" if data["release"] else ""
+    return f"资产清单_{_safe(data['project']['name'])}{suffix}{version}.csv"
+
+
+@router.get("/assets.csv")
+def download_assets(project_id: str, episode_no: int | None = None, version: str = ""):
+    """资产清单 CSV：和确认单同一套范围与版本校验，只是换了一张给人核对的表。
+
+    资产本身是项目级的、不分集，所以这里只借 `episode_no`/`version` 做「这一版交付」
+    的合法性校验（与确认单一致），清单内容始终是整个项目的资产。
+    """
+    payload = preview(project_id, episode_no, version)
+    rows = payload["asset_rows"]
+    content = render_assets_csv(rows)
+    filename = _csv_name(payload)
+    headers = {
+        "Content-Disposition": "attachment; filename=\"assets.csv\"; filename*=UTF-8''" + quote(filename),
+        "X-Asset-Count": str(len(rows)),
+    }
+    return Response(content=content, media_type="text/csv; charset=utf-8", headers=headers)
 
 
 def _sheet_name(data: dict[str, Any]) -> str:

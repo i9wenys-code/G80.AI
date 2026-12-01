@@ -1,7 +1,7 @@
 """Standard numbered project document bundle, built from one immutable snapshot."""
 import json
 from app.project_files import document,safe_name,TYPES
-FOLDERS={'character':'02_角色资产','scene':'03_场景资产','prop':'04_道具资产','wardrobe':'02_角色资产/服装造型','style':'02_角色资产/风格参考'}
+FOLDERS={'character':'02_角色资产','scene':'03_场景资产','prop':'04_道具资产','wardrobe':'02_角色资产/服装造型','style':'02_角色资产/风格参考','audio':'02_角色资产/音色与配乐'}
 
 def asset_folder(item):
     a=item['snapshot']
@@ -43,7 +43,7 @@ def render(snapshot,version,legacy):
         refs='\n'.join(f"- {a['code']}（源资产修订 {a['version_no']}）" for a in e['assets']) or '尚未选择本集资产。'
         body=f"## 本集剧情摘要\n\n{e['plot'] or '待编写'}\n\n## 本集资产引用\n\n{refs}\n\n## 剧本正文\n\n{e['script'] or '待编写；本文件不是模型生成结果。'}"
         md(f'01_分集剧本/{name}_独立剧本_{version}.md',e['title'],code,body)
-    for kind,label in [('character','角色'),('scene','场景'),('prop','道具')]:
+    for kind,label in [('character','角色'),('scene','场景'),('prop','道具'),('audio','音频')]:
         items=[a for a in snapshot['assets'] if a['snapshot'].get('asset_type')==kind]
         lines=['编号 | 名称 | 源资产修订 | 说明文档','--- | --- | --- | ---']
         for a in items:
@@ -58,7 +58,7 @@ def render(snapshot,version,legacy):
     progress=[]
     for s in workflow.get('stages',[]):
         progress.append(f"## {s['label']}\n\n状态：{'待复核' if s['stale'] else status.get(s['status'],s['status'])}\n\n证据：{s['evidence']}\n\n继续事项：{s['notes'] or '未填写'}")
-    md(f'00_项目管理/制作进度_{version}.md','九阶段制作进度',pid,'进度为人工记录，不代替成片验收。\n\n'+'\n\n'.join(progress))
+    md(f'00_项目管理/制作进度_{version}.md',f'{len(workflow.get("stages",[]))} 阶段制作进度',pid,'进度为人工记录，不代替成片验收。\n\n'+'\n\n'.join(progress))
     warning='\n'.join('- '+w for w in snapshot['warnings']) or '无。'
     body=f"项目：{snapshot['project']['name']}\n\n类型：{snapshot['project'].get('type') or '未填写'}\n\n简介：{snapshot['project'].get('description') or '未填写'}\n\n已保存集数：{len(snapshot['episodes'])}\n\n固定编号：CH角色、SC场景、PR道具。各集以编号引用设定；锁定设定的变更需人工确认。未知年龄、服装、灯光、道具状态不会自动补成事实。\n\n导演创作阐述及单集导演卡独立存放；未建立时应先完善基准。\n\n本包包含文档与可用的本机参考图；实际制作媒体请以06／07目录和版本清单为准，包含文件不代表通过验收。\n\n待复核：\n{warning}"
     md(f'00_项目管理/项目管理与连续性基准_{version}.md','项目管理与连续性基准',pid,body)

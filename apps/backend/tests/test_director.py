@@ -47,6 +47,29 @@ def test_changed_script_or_brief_invalidates_card(project):
     client.put(f'/api/v1/projects/{pid}/files/episodes/1',json={'episode_no':1,'title':'第一集','script':script+'新对白。'})
     assert client.get(base(pid)).json()['plans'][1]['effective_confirmed'] is False
 
+def test_stale_card_error_says_which_part_is_stale(project):
+    """过期原因要能照着做：只丢一句「尚未确认或已过期」看不出该改哪一步。"""
+    pid,script=project
+    with pytest.raises(Exception) as e1:dr.generation_context(pid,1,script)
+    assert '还没有本集导演卡' in str(e1.value.detail) or '还没有项目导演创作阐述' in str(e1.value.detail)
+    assert save(pid,0,confirmed=False).status_code==200
+    assert save(pid,1).status_code==409  # 阐述没确认就不让存卡
+    assert save(pid,0,revision=1).status_code==200
+    assert save(pid,1).status_code==200
+    dr.generation_context(pid,1,script)
+    # 剧本改了 → 指纹对不上，提示要重封卡
+    client.put(f'/api/v1/projects/{pid}/files/episodes/1',
+               json={'episode_no':1,'title':'第一集','script':script+'多一句。'})
+    with pytest.raises(Exception) as e2:dr.generation_context(pid,1,script+'多一句。')
+    assert '指纹对不上' in str(e2.value.detail) and '[4]' in str(e2.value.detail)
+    # 先把剧本改动重封掉，只改阐述 → 明确说卡要跟着阐述重封，不甩剧本
+    assert save(pid,1,revision=1).status_code==200
+    dr.generation_context(pid,1,script+'多一句。')
+    assert save(pid,0,revision=2,style='换风格').status_code==200
+    with pytest.raises(Exception) as e3:dr.generation_context(pid,1,script+'多一句。')
+    assert '创作阐述改过' in str(e3.value.detail)
+
+
 def test_mismatched_input_rejected_before_model_call(project,monkeypatch):
     pid,script=project;ready(pid)
     def forbidden(*args,**kwargs):raise AssertionError('Must not call model')

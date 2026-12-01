@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import StageStrip from './StageStrip'
+import AssetCandidatePanel from './AssetCandidatePanel'
 import {
   Archive, CheckCircle2, ChevronRight, CircleDashed, Copy, Image as ImageIcon, Layers3,
-  Lock, LockOpen, Mountain, Package, Plus, RefreshCw, Save, Search, ShieldCheck, Shirt,
+  Lock, LockOpen, Mic2, Mountain, Package, Plus, RefreshCw, Save, Search, ShieldCheck, Shirt,
   Sparkles, Upload, Users, X,
 } from 'lucide-react'
 import {
@@ -12,6 +13,8 @@ import {
 } from './api'
 import { useCurrentProject } from './currentProject'
 import AssetPortraitPanel from './AssetPortraitPanel'
+import AssetImageRecords from './AssetImageRecords'
+import ZoomImage from './ZoomImage'
 
 const TYPES: { id: VisualAssetType; label: string; short: string; icon: typeof Users }[] = [
   { id: 'character', label: '角色库', short: '角色', icon: Users },
@@ -19,6 +22,7 @@ const TYPES: { id: VisualAssetType; label: string; short: string; icon: typeof U
   { id: 'prop', label: '道具库', short: '道具', icon: Package },
   { id: 'wardrobe', label: '服装造型库', short: '造型', icon: Shirt },
   { id: 'style', label: '风格参考库', short: '风格', icon: Sparkles },
+  { id: 'audio', label: '音频库（音色 / 配乐）', short: '音频', icon: Mic2 },
 ]
 
 const STATUS_LABEL: Record<VisualAssetStatus, string> = {
@@ -124,6 +128,16 @@ const FIELDS: Record<VisualAssetType, FieldDef[]> = {
     { key: 'camera', label: '摄影风格', placeholder: '焦段、景深、颗粒、镜头语言' },
     { key: 'reference', label: '参考来源', placeholder: '参考片、画册、风格关键词', wide: true, rows: 2 },
   ],
+  // 音频没有定妆图：字段全部是文字设定，出片时按设定去挑音色 / 找配乐，不靠图像参考。
+  audio: [
+    { key: 'voice_owner', label: '归属角色 / 用途', placeholder: '例如：林知夏（成年版）／ 全剧主题配乐' },
+    { key: 'voice_timbre', label: '音色特征', placeholder: '例如：偏低女中音，语速偏快，收尾轻' },
+    { key: 'tempo', label: '语速 / 节奏', placeholder: '例如：每秒 4–5 字；配乐 72 BPM' },
+    { key: 'emotion', label: '情绪范围', placeholder: '例如：克制 → 崩溃；配乐 温柔 → 压抑' },
+    { key: 'usage', label: '使用场景', placeholder: '例如：第1集重逢、第3集争吵前' },
+    { key: 'reference', label: '参考音色 / 曲目', placeholder: '听起来像谁、哪首曲子；只作说明，不内置音频文件', wide: true, rows: 2 },
+    { key: 'notes', label: '配音 / 版权备注', placeholder: '是否音色复刻、版权与授权要求', wide: true, rows: 2 },
+  ],
 }
 
 const blankAttrs = (type: VisualAssetType): Record<string, string> =>
@@ -142,6 +156,9 @@ export default function VisualAssetLibrary() {
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [selectedId, setSelectedId] = useState('')
   const [detail, setDetail] = useState<VisualAssetDetail | null>(null)
+  // ?asset=<id> 深链的目标：列表按类型/范围过滤，目标不一定在里面，
+  // 所以先记住它，等详情读回来再按它自己的类型和范围切过去。
+  const pinnedAsset = useRef(initial.get('asset') || '')
   const [draft, setDraft] = useState<{ name: string; code: string; summary: string; attrs: Record<string, string>; cover: string; refImages: AssetReferenceImage[]; consistency: Consistency; avoid: string }>({ name: '', code: '', summary: '', attrs: {}, cover: '', refImages: [], consistency: 'auto', avoid: '' })
   const [tick, setTick] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -166,7 +183,8 @@ export default function VisualAssetLibrary() {
       const data = await api<VisualAssetList>(`${apiPaths.visualAssets}?${params.toString()}`)
       setItems(data.items || [])
       setCounts(data.counts || {})
-      setSelectedId(prev => (prev && data.items.some(i => i.id === prev) ? prev : data.items[0]?.id ?? ''))
+      setSelectedId(prev => (prev && (data.items.some(i => i.id === prev) || prev === pinnedAsset.current)
+        ? prev : data.items[0]?.id ?? ''))
     } catch (e) {
       setError(e instanceof Error ? e.message : '资产列表读取失败')
       setItems([])
@@ -174,6 +192,24 @@ export default function VisualAssetLibrary() {
   }, [scope, type, projectId, statusFilter, query, tick])
 
   useEffect(() => { void load() }, [load])
+
+  // 深链落地：只跑一次。读到资产后按它自己的类型/范围切过去，再选中它。
+  useEffect(() => {
+    const id = pinnedAsset.current
+    if (!id) return
+    api<VisualAssetDetail>(`${apiPaths.visualAssets}/${encodeURIComponent(id)}`)
+      .then(d => {
+        const wanted = d.asset.asset_type as VisualAssetType
+        if (TYPES.some(t => t.id === wanted)) setType(wanted)
+        setScope(d.asset.scope === 'global' ? 'global' : 'project')
+        setSelectedId(id)
+      })
+      .catch(() => {
+        // 目标不存在/已归档：不拦路，照常看列表，只把原因说清楚。
+        pinnedAsset.current = ''
+        setMessage('深链指向的资产不存在或已归档，已回到资产列表。')
+      })
+  }, [])
 
   // 首页快捷入口用 ?type=scene 深链进来时，已经在资产页的情况下也要跟着切标签。
   useEffect(() => {
@@ -249,6 +285,10 @@ export default function VisualAssetLibrary() {
       attrs.ref_images = draft.refImages.map(r => ({ url: r.url, angle: r.angle, note: r.note || '' }))
       attrs.consistency = draft.consistency
       attrs.avoid = splitAvoid(draft.avoid)
+      // PATCH 会整份替换 attributes：第 04 步存的分流建议不在表单字段里，
+      // 不显式带过去，改一次设定就把它抹掉了。
+      const routeHint = detail.asset.attributes?.route_hint
+      if (routeHint) attrs.route_hint = routeHint
       const res = await api<{ version_no: number; content_changed: boolean }>(
         `${apiPaths.visualAssets}/${encodeURIComponent(detail.asset.id)}`,
         {
@@ -380,16 +420,30 @@ export default function VisualAssetLibrary() {
     setScope(next); setSelectedId(''); setDetail(null); setMessage('')
   }
 
+  // 第 04 步建卡时把「建议走本地 / 云端」存进 attributes.route_hint，
+  // 这里原样取出来交给配图面板做提示——只是参考，不改生成时选哪边。
+  const routeHint = (() => {
+    const raw = detail?.asset.attributes?.route_hint
+    if (!raw || typeof raw !== 'object') return null
+    const hint = raw as { route?: string; reason?: string }
+    if (hint.route !== 'local' && hint.route !== 'cloud') return null
+    const route: 'local' | 'cloud' = hint.route
+    return { route, reason: hint.reason || '' }
+  })()
+
   return <div className="page asset-library-page">
     <StageStrip stage="assets" hint="角色至少放一张正面定妆图；多角度参考图按正面 > 45° > 侧面取前三张参与生成。"/>
     <div className="page-title">
       <div>
         <div className="eyebrow">VISUAL ASSET LIBRARY</div>
         <h1>视觉资产库</h1>
-        <p>角色、场景、道具、服装与风格统一沉淀为可复用资产；项目可引用全局资产，内容修改只追加版本，不覆盖历史。</p>
+        <p>角色、场景、道具、服装、风格与音色/配乐统一沉淀为可复用资产；项目可引用全局资产，内容修改只追加版本，不覆盖历史。
+          音频资产只存文字设定，没有定妆图。</p>
       </div>
       <button className="primary-button" onClick={() => { setCreating(true); setNewScope(scope) }}><Plus size={15}/> 新建资产</button>
     </div>
+
+    {scope === 'project' && <AssetCandidatePanel onCreated={() => setTick(v => v + 1)}/>}
 
     <div className="asset-scope-row">
       <button className={scope === 'project' ? 'active' : ''} onClick={() => switchScope('project')}>
@@ -463,28 +517,37 @@ export default function VisualAssetLibrary() {
               </div>
             </div>
 
-            <div className="asset-cover-row">
-              <div className="asset-cover-preview">
-                {draft.cover ? <img src={mediaSrc(draft.cover)} alt={draft.name}/> : <ImageIcon size={30}/>}
-              </div>
-              <div>
-                <b>主参考图 / 定妆图</b>
-                <span>上传后需点击「保存」才会生成新版本；旧版本封面仍保留在历史记录里。参考图组里没有标「正面」时，这张会自动当正面排在第一位。</span>
-                <div className="asset-cover-buttons">
-                  <button className="outline-button" onClick={() => fileRef.current?.click()} disabled={busy || detail.asset.status === 'locked'} title={detail.asset.status === 'locked' ? '已锁定资产不能换图，请先解锁' : ''}><Upload size={13}/> 选择图片</button>
-                  {draft.cover && detail.asset.status !== 'locked' && <button className="subtle-button" onClick={() => setDraft(prev => ({ ...prev, cover: '' }))}>移除</button>}
+            {detail.asset.asset_type === 'audio' ? <div className="asset-audio-note">
+              <Mic2 size={15}/>
+              <span>音频资产没有定妆图：音色与配乐只按下面的文字设定去选，不进镜头参考图注入，也不参与画面一致性判定。</span>
+            </div> : <>
+              <div className="asset-cover-row">
+                <div className="asset-cover-preview">
+                  {draft.cover ? <ZoomImage src={mediaSrc(draft.cover)} alt={draft.name} title="点击放大看细节"/> : <ImageIcon size={30}/>}
                 </div>
-                <input ref={fileRef} hidden type="file" accept="image/*" onChange={e => void uploadCover(e.target.files?.[0])}/>
+                <div>
+                  <b>主参考图 / 定妆图</b>
+                  <span>上传后需点击「保存」才会生成新版本；旧版本封面仍保留在历史记录里。参考图组里没有标「正面」时，这张会自动当正面排在第一位。</span>
+                  <div className="asset-cover-buttons">
+                    <button className="outline-button" onClick={() => fileRef.current?.click()} disabled={busy || detail.asset.status === 'locked'} title={detail.asset.status === 'locked' ? '已锁定资产不能换图，请先解锁' : ''}><Upload size={13}/> 选择图片</button>
+                    {draft.cover && detail.asset.status !== 'locked' && <button className="subtle-button" onClick={() => setDraft(prev => ({ ...prev, cover: '' }))}>移除</button>}
+                  </div>
+                  <input ref={fileRef} hidden type="file" accept="image/*" onChange={e => void uploadCover(e.target.files?.[0])}/>
+                </div>
               </div>
-            </div>
 
-            <AssetPortraitPanel
-              assetId={detail.asset.id}
-              locked={detail.asset.status === 'locked'}
-              onApplied={() => void refreshAfterPortrait()}
-            />
+              <AssetPortraitPanel
+                assetId={detail.asset.id}
+                locked={detail.asset.status === 'locked'}
+                hint={routeHint}
+                onApplied={() => void refreshAfterPortrait()}
+              />
 
-            <div className="asset-ref-block">
+              {/* 档案表是这轮才加的：老后端没有 /asset-images，组件自己识别 404 并提示要重打后端。 */}
+              <AssetImageRecords assetId={detail.asset.id} assetLocked={detail.asset.status === 'locked'}/>
+            </>}
+
+            {detail.asset.asset_type !== 'audio' && <div className="asset-ref-block">
               <div className="asset-subhead">
                 <b>多角度参考图组</b>
                 <span>生成时按「正面 &gt; 45° &gt; 侧面」取前 {MAX_REFERENCE_IMAGES} 张</span>
@@ -543,7 +606,7 @@ export default function VisualAssetLibrary() {
                   </label>)}
                 </details>
               </div>
-            </div>
+            </div>}
 
             <div className="asset-form-grid">
               <label>资产名称<input value={draft.name} onChange={e => setDraft(p => ({ ...p, name: e.target.value }))}/></label>
@@ -623,8 +686,8 @@ export default function VisualAssetLibrary() {
       </div>}
 
     {creating && <div className="modal-backdrop"><div className="modal">
-      <div className="modal-head"><div><h3>新建{activeType.short}资产</h3><p>先建立档案，定妆图与参考图保存后再补充。</p></div><button className="icon-button" onClick={() => setCreating(false)}><X size={18}/></button></div>
-      <label>资产名称<input className="form-input" value={newName} onChange={e => setNewName(e.target.value)} placeholder={type === 'character' ? '例如：林知夏' : type === 'scene' ? '例如：高三（2）班教室' : '例如：旧铁盒'} autoFocus/></label>
+      <div className="modal-head"><div><h3>新建{activeType.short}资产</h3><p>{type === 'audio' ? '先建立档案，音色 / 配乐的文字设定保存后再补充。' : '先建立档案，定妆图与参考图保存后再补充。'}</p></div><button className="icon-button" onClick={() => setCreating(false)}><X size={18}/></button></div>
+      <label>资产名称<input className="form-input" value={newName} onChange={e => setNewName(e.target.value)} placeholder={type === 'character' ? '例如：林知夏' : type === 'scene' ? '例如：高三（2）班教室' : type === 'audio' ? '例如：林知夏·音色 / 重逢主题' : '例如：旧铁盒'} autoFocus/></label>
       <label>资产范围<select className="form-input" value={newScope} onChange={e => setNewScope(e.target.value as VisualAssetScope)}>
         <option value="project" disabled={!projectId}>当前项目{currentProject ? `：${currentProject.name}` : '（未选择）'}</option>
         <option value="global">全局资产库（可跨项目复用）</option>

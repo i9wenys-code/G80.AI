@@ -13,7 +13,7 @@ class Writer(Contract):
 
 class ArtItem(Contract):
     existing_asset_id:str|None=None
-    asset_type:Literal['character','scene','prop','wardrobe','style']
+    asset_type:Literal['character','scene','prop','wardrobe','style','audio']
     name:str=Field(min_length=1,max_length=160)
     summary:str=Field(min_length=1,max_length=4000)
     # Variants are declarations to review, never executable model/LoRA paths.

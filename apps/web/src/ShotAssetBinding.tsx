@@ -16,12 +16,13 @@ import {
  */
 
 const TYPE_LABEL: Record<VisualAssetType, string> = {
-  character: '角色', scene: '场景', prop: '道具', wardrobe: '服装', style: '风格',
+  character: '角色', scene: '场景', prop: '道具', wardrobe: '服装', style: '风格', audio: '音频',
 }
 const TYPE_COLOR: Record<VisualAssetType, string> = {
-  character: 'character', scene: 'scene', prop: 'prop', wardrobe: 'wardrobe', style: 'style',
+  character: 'character', scene: 'scene', prop: 'prop', wardrobe: 'wardrobe', style: 'style', audio: 'audio',
 }
-const ROLE_ORDER: VisualAssetType[] = ['character', 'scene', 'prop', 'wardrobe', 'style']
+// 音频排最后：它没有参考图，绑定到镜头只是「这场戏用这个音色 / 这首配乐」的备注。
+const ROLE_ORDER: VisualAssetType[] = ['character', 'scene', 'prop', 'wardrobe', 'style', 'audio']
 
 type Props = {
   projectId: string | null

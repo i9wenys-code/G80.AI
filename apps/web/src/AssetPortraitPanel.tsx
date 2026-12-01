@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Cloud, Cpu, ImagePlus, LoaderCircle, Sparkles, Wand2 } from 'lucide-react'
 import { api, ApiError, mediaSrc } from './api'
+import { ComfyUnreachableHint } from './comfyService'
+import ZoomImage from './ZoomImage'
 
 /**
  * 资产定妆图生成（A5）。
@@ -8,15 +10,24 @@ import { api, ApiError, mediaSrc } from './api'
  * 只做两件事：把资产卡里的文字设定画成一张图；用户看着满意再决定写不写入资产。
  * 默认「只生成」，不点「设为主参考图 / 加入参考图组」就不动资产——生成十张里挑一张
  * 才是正常的用法，自动覆盖封面会把之前的定妆图冲掉。
+ *
+ * 模型清单来自后端：管线 05 声明的本地文生图（Qwen-Image 等，排最前）→ ComfyUI 用户
+ * 工作流 → 已配置的云端 Provider → 规划中的厂商（列出来但不可点）。这里不再自己拼名字。
  */
 
 type PortraitModel = {
-  id: string; mode: 'local' | 'cloud'; label: string; available: boolean; reason: string
-  workflow?: string; provider_id?: string; model?: string; needs_model?: boolean
+  id: string; mode: 'local' | 'cloud'; kind?: 'pipeline' | 'ui' | 'provider' | 'planned'
+  label: string; available: boolean; reason: string; detail?: string
+  workflow?: string; provider_id?: string; model?: string; needs_model?: boolean; engine?: string
+  /** 后端预检：这份工作流的提示词有没有写入点。只在能连上 ComfyUI 且转换成功时才给值。 */
+  prompt_ready?: boolean
 }
 type ModelsResp = {
   local: PortraitModel[]; cloud: PortraitModel[]; default: string; default_size: string
   sizes: string[]; angles: { id: string; label: string }[]; note: string
+  pipeline?: { found: boolean; dir: string; note: string }
+  comfy_note?: string
+  routing?: { rule: string; local: string; cloud: string }
 }
 type Job = {
   id: string; asset_id: string; angle: string; angle_label: string; url: string; media_id: string
@@ -30,9 +41,23 @@ const DEFAULT_ANGLES = [
   { id: 'side', label: '侧面' },
 ]
 
-export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
+/** 下拉里的一行：可用与否都排进去，不可用的带「（不可用）」后缀，选中后下方说明缺什么。 */
+function optionText(o: PortraitModel) {
+  const tail = o.detail && o.kind !== 'planned' ? ` · ${o.detail}` : ''
+  return `${o.label}${tail}${o.available ? '' : '（不可用）'}`
+}
+
+/** 常见的错填：把聊天模型当成图像模型（界面上真出现过 gpt-4o）。只提示，不拦。 */
+function looksLikeChatModel(name: string) {
+  return /^(gpt-4|gpt-3\.5|gpt-35|o1|o3|o4|chatgpt|claude|gemini)/i.test(name.trim())
+    && !/image|dall/i.test(name)
+}
+
+export default function AssetPortraitPanel({ assetId, locked, hint, onApplied }: {
   assetId: string
   locked: boolean
+  /** 第 04 步留下的分流建议：只做提示，选本地还是云端仍由这里决定。 */
+  hint?: { route: 'local' | 'cloud'; reason: string } | null
   onApplied: () => void
 }) {
   const [models, setModels] = useState<ModelsResp | null>(null)
@@ -48,6 +73,8 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  // 本地生成失败且原因是 8188 连不上时，就地给一个「启动 ComfyUI」按钮，不用去别的页面。
+  const [comfyDown, setComfyDown] = useState(false)
   const [preview, setPreview] = useState<{ angle: string; prompt: string; negative: string } | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
   // 前端是热部署、后端要重编 EXE：两者不同步时这里会 404，如实提示而不是报"失败"。
@@ -100,6 +127,7 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
 
   const ready = Boolean(
     chosen?.available
+    && chosen.kind !== 'planned'
     && angles.length > 0
     && (mode === 'local' || (confirmCloud && (cloudModel.trim() || chosen?.model))),
   )
@@ -128,7 +156,7 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
 
   async function generate() {
     if (!ready) return
-    setBusy(true); setError(''); setMessage(''); setPreview(null)
+    setBusy(true); setError(''); setMessage(''); setPreview(null); setComfyDown(false)
     const made: Job[] = []
     try {
       for (let i = 0; i < angles.length; i++) {
@@ -158,7 +186,10 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
       }
       setMessage(made.length > 1 ? `已生成 ${made.length} 张，挑一张点「设为主参考图」或「加入参考图组」。` : '已生成。满意再点「设为主参考图」。')
     } catch (e) {
-      setError(e instanceof Error ? e.message : '生成失败')
+      const text = e instanceof Error ? e.message : '生成失败'
+      setError(text)
+      // 后端报的是「ComfyUI 不可达」时，把「启动它」这条路直接摆在眼前，而不是让人自己去找 bat。
+      setComfyDown(mode === 'local' && /ComfyUI/.test(text) && /8188|不可达|URLError|拒绝/.test(text))
     } finally {
       setBusy(false); setProgress('')
     }
@@ -193,6 +224,7 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
     </div>
   }
 
+  const plannedSelected = chosen?.kind === 'planned'
   return <div className="asset-portrait-block">
     <div className="asset-subhead">
       <b><Wand2 size={14}/> AI 生成定妆图</b>
@@ -203,6 +235,15 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
       本地走 ComfyUI 文生图工作流（不花钱），云端走已配置的 OpenAI 兼容接口（按次计费）。
       生成结果默认只预览，点「设为主参考图 / 加入参考图组」才写入资产并产生新版本。
     </p>
+
+    {hint && <div className={`asset-route-hint ${hint.route}`}>
+      {hint.route === 'cloud' ? <Cloud size={13}/> : <Cpu size={13}/>}
+      <span>第 04 步的建议：走{hint.route === 'cloud' ? '云端' : '本地'}。
+        {hint.reason ? ` ${hint.reason}` : ''}</span>
+      <button type="button" className="subtle-button" onClick={() => { setMode(hint.route); setModelId(''); setPreview(null) }}>
+        按建议切换
+      </button>
+    </div>}
 
     <div className="ap-form">
       <label>生成方式
@@ -221,16 +262,23 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
         }}>
           {options.length === 0 && <option value="">未配置</option>}
           {options.map(o => <option key={o.id} value={o.id} disabled={!o.available}>
-            {o.label}{o.available ? '' : '（不可用）'}
+            {optionText(o)}
           </option>)}
         </select>
-        <small>{chosen && !chosen.available ? chosen.reason : mode === 'local' ? '工作流决定画风与模型版本' : '接口地址与密钥在「本地 / 云端引擎」里配置'}</small>
+        <small>{chosen && !chosen.available ? chosen.reason
+          : chosen?.prompt_ready === false ? <><AlertTriangle size={11}/> 这份工作流里提示词没有写入点，点生成会被拒；换一个，或在 ComfyUI 里把文本节点接到采样器上再另存。</>
+          : chosen?.kind === 'pipeline' ? '管线 05 声明的本地文生图；尺寸与步数由工作流参数决定'
+          : mode === 'local' ? '工作流决定画风与模型版本' : '接口地址与密钥在「本地 / 云端引擎」里配置'}</small>
       </label>
 
       {mode === 'cloud' && <>
         <label>云端模型名
-          <input value={cloudModel} onChange={e => setCloudModel(e.target.value)} placeholder="例如 gpt-image-1"/>
-          <small>{chosen?.needs_model ? '这项还没有默认值，必须填供应商给你的图像模型 ID。' : '留空则用 Provider 里保存的默认模型。'}</small>
+          <input value={cloudModel} onChange={e => setCloudModel(e.target.value)} placeholder="例如 gpt-image-1"
+            disabled={plannedSelected}/>
+          <small>{plannedSelected ? '这条还没接入，填了也不会调用。'
+            : looksLikeChatModel(cloudModel) ? `${cloudModel.trim()} 是文本模型，出不了图；图像模型通常叫 gpt-image-1 / dall-e-3。`
+            : chosen?.needs_model ? '这项还没有默认值，必须填供应商给你的图像模型 ID。'
+            : '留空则用 Provider 里保存的默认模型。'}</small>
         </label>
         <label>出图尺寸
           <select value={size} onChange={e => setSize(e.target.value)}>
@@ -240,6 +288,9 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
         </label>
       </>}
     </div>
+
+    {models?.comfy_note && mode === 'local' && <p className="ap-note"><AlertTriangle size={12}/>{models.comfy_note}</p>}
+    {models?.pipeline && !models.pipeline.found && mode === 'local' && <p className="ap-note"><AlertTriangle size={12}/>{models.pipeline.note}</p>}
 
     <div className="ap-angles">
       <span>生成角度</span>
@@ -273,9 +324,17 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
       <span>我确认这次会调用云端接口 {angles.length} 次，产生调用费用</span>
     </label>}
 
+    {models?.routing && <details className="ap-routing">
+      <summary>第 05 步怎么分流：本地还是云端？</summary>
+      <p>{models.routing.rule}</p>
+      <p><b>本地池</b>{models.routing.local}</p>
+      <p><b>云端池</b>{models.routing.cloud}</p>
+    </details>}
+
     {locked && <div className="analysis-message warn"><AlertTriangle size={14}/>
       <span>资产已锁定：可以生成预览，但不能写入。要换定妆图请先点右上角「解锁」。</span></div>}
     {error && <div className="analysis-message warn"><AlertTriangle size={14}/><span>{error}</span></div>}
+    {comfyDown && <ComfyUnreachableHint onStarted={() => setComfyDown(false)}/>}
     {message && <div className="analysis-message"><Sparkles size={14}/><span>{message}</span></div>}
 
     <div className="ap-actions">
@@ -283,7 +342,8 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
         {busy ? <LoaderCircle size={14} className="spin"/> : <Sparkles size={14}/>}
         {busy ? progress || '生成中…' : `生成 ${angles.length || 0} 张`}
       </button>
-      {!ready && !busy && chosen && !chosen.available && <small>先让所选模型可用（{chosen.reason}）</small>}
+      {!ready && !busy && plannedSelected && <small>这条还没接入；要现在用，先把「本地 / 云端引擎 → 自定义兼容接口」指向该厂商。</small>}
+      {!ready && !busy && !plannedSelected && chosen && !chosen.available && <small>先让所选模型可用（{chosen.reason}）</small>}
       {!ready && !busy && chosen?.available && mode === 'cloud' && !confirmCloud && <small>勾选费用确认后才能生成</small>}
     </div>
 
@@ -291,7 +351,7 @@ export default function AssetPortraitPanel({ assetId, locked, onApplied }: {
       <div className="asset-subhead"><b>生成记录</b><span>最近 {jobs.length} 张 · 每张都能回填</span></div>
       <div className="ap-grid-cards">
         {jobs.map(job => <div className={`ap-card ${job.applied !== 'none' ? 'applied' : ''}`} key={job.id}>
-          <div className="ap-thumb"><img src={mediaSrc(job.url)} alt={`${job.angle_label}生成图`}/></div>
+          <div className="ap-thumb"><ZoomImage src={mediaSrc(job.url)} alt={`${job.angle_label}生成图`} title="点击放大比较细节"/></div>
           <div className="ap-card-meta">
             <b>{job.angle_label}</b>
             <small>{job.model_label || job.mode} · {job.created_at ? new Date(job.created_at).toLocaleString() : '—'}</small>

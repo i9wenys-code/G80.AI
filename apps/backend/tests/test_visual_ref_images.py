@@ -182,6 +182,17 @@ class TestAssetApi:
 
 
 class TestBindingView:
+    def test_audio_binding_carries_no_reference_images(self):
+        """音色 / 配乐绑定到镜头只是备注：就算有人给它传了图，也不能进参考图注入。"""
+        project = _project()
+        cover = _upload("voice.png")
+        asset = _asset(project["id"], asset_type="audio", name="林知夏·音色",
+                       cover_url=cover, attributes={"ref_images": [{"url": cover, "angle": "正面"}]})
+        _bind(project["id"], asset["id"])
+        item = _resolved(project["id"])["bindings"][0]
+        assert item["asset_type"] == "audio"
+        assert item["references"] == [] and item["reference_paths"] == []
+
     def test_references_and_paths_are_ordered_and_only_existing(self):
         project = _project()
         front, quarter, missing = _upload("front.png"), _upload("q.png"), "/media/does-not-exist.png"

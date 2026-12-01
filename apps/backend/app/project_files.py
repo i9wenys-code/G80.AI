@@ -19,7 +19,7 @@ from app.visual_assets import cover_local_path, MEDIA_ROOT
 
 router=APIRouter(prefix="/api/v1/projects/{project_id}/files",tags=["project-files"])
 RELEASE_ROOT=DATA_ROOT / "project_file_releases"
-TYPES={"character":("CH","角色"),"scene":("SC","场景"),"prop":("PR","道具"),"wardrobe":("WD","服装"),"style":("ST","风格")}
+TYPES={"character":("CH","角色"),"scene":("SC","场景"),"prop":("PR","道具"),"wardrobe":("WD","服装"),"style":("ST","风格"),"audio":("AU","音频")}
 
 
 def init_tables():

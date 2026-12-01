@@ -180,3 +180,70 @@ class TestSheet:
         _qc_fail(p, note="声音|画面都错")
         sheet = client.get(base(p) + "/sheet.md").text
         assert "声音／画面都错" in sheet
+
+
+class TestAssetCsv:
+    """资产清单 CSV：交付时要能一眼核对「每个资产用哪张图」。"""
+
+    def _row(self, csv_text: str, name: str) -> list[str]:
+        import csv as _csv
+        import io as _io
+        rows = list(_csv.DictReader(_io.StringIO(csv_text.lstrip("﻿"))))
+        return next(r for r in rows if r["资产名称"] == name)
+
+    def test_csv_has_bom_crlf_and_chinese_header(self):
+        p = _project()
+        _episode(p, 1)
+        _asset(p, "林知夏")
+        r = client.get(base(p) + "/assets.csv")
+        assert r.status_code == 200, r.text
+        assert r.headers["content-type"].startswith("text/csv")
+        assert "filename*=UTF-8''" in r.headers["content-disposition"]
+        body = r.content.decode("utf-8-sig")
+        assert body.splitlines()[0].startswith("资产 ID,资产名称,类型")
+        assert "\r\n" in body
+
+    def test_current_image_and_review_counts_come_from_the_archive(self):
+        p = _project()
+        _episode(p, 1)
+        aid = _asset(p, "林知夏")
+        for name in ("front.png", "side.png"):
+            r = client.post("/api/v1/asset-images", json={
+                "url": "/media/" + name, "asset_type": "character", "asset_id": aid,
+                "project_id": p, "role": "front" if "front" in name else "side"})
+            assert r.status_code == 200, r.text
+            image_id = r.json()["image"]["id"]
+            if "front" in name:
+                client.patch(f"/api/v1/asset-images/{image_id}",
+                             json={"review_status": "approved", "is_current": True})
+        row = self._row(client.get(base(p) + "/assets.csv").text, "林知夏")
+        assert row["当前图"] == "/media/front.png"
+        assert row["图片数"] == "2"
+        assert row["已通过"] == "1"
+        assert row["待审核"] == "1"
+
+    def test_asset_without_archive_falls_back_to_cover(self):
+        p = _project()
+        _episode(p, 1)
+        _asset(p, "顾言川", cover="/media/cover.png")
+        row = self._row(client.get(base(p) + "/assets.csv").text, "顾言川")
+        assert row["当前图"] == "/media/cover.png"
+        assert row["图片数"] == "0"
+
+    def test_shared_global_asset_is_marked(self):
+        p = _project()
+        _episode(p, 1)
+        other = _project()
+        global_id = _asset(other, "共用教室", asset_type="scene")
+        with connect() as con:
+            con.execute("UPDATE visual_assets SET scope='global', project_id=NULL WHERE id=?", (global_id,))
+        # 引用全局资产走 /refs（前端也是这么做的），绑定镜头本身不建项目引用。
+        r = client.post(f"/api/v1/visual-assets/{global_id}/refs", json={"project_id": p})
+        assert r.status_code == 200, r.text
+        row = self._row(client.get(base(p) + "/assets.csv").text, "共用教室")
+        assert row["是否共享"] == "是"
+
+    def test_unknown_version_is_404(self):
+        p = _project()
+        _episode(p, 1)
+        assert client.get(base(p) + "/assets.csv?version=9.9.9").status_code == 404

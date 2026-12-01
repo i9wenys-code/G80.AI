@@ -24,11 +24,14 @@ from app.data_paths import DATA_ROOT, DB_PATH
 
 router = APIRouter(prefix="/api/v1/visual-assets", tags=["visual-assets"])
 
-ASSET_TYPES = ("character", "scene", "prop", "wardrobe", "style")
+# audio（音色 / 配乐 / 音效）是流程第 04 步之后新增的一类：它和画面资产共用同一套底座
+# （编号、版本、锁定、引用），但不产生参考图，也不参与镜头参考图注入。
+ASSET_TYPES = ("character", "scene", "prop", "wardrobe", "style", "audio")
 SCOPES = ("global", "project")
 STATUSES = ("draft", "confirmed", "locked", "archived")
 # 参考图优先级：角色最影响连续性，其次场景，再道具/服装；风格最后兜底。
-REFERENCE_PRIORITY = ("character", "scene", "prop", "wardrobe", "style")
+# audio 故意不在这个元组里：解析参考图时它排到最后，且没有封面就自然不进工作流。
+REFERENCE_PRIORITY = ("character", "scene", "prop", "wardrobe", "style", "audio")
 
 # 同一资产的多张参考图按角度排序：正面最稳定，45° 带体积，侧面补轮廓；
 # 背面/细节只在没有更好的图时才轮到，前面三张已经是能进工作流的全部。
@@ -99,19 +102,57 @@ def normalize_ref_images(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _archive_reference_images(asset_id: str) -> list[dict[str, Any]]:
+    """从图片档案里取「能用的图」拼参考组：每个角度一张，按 正面 > 45° > 侧面 排序。
+
+    只认审核通过或已锁定的图；每个角度取「当前图优先、版本最新」的那张。
+    这是参考组的最后一道兜底（前两道是快照与 attributes），专门覆盖
+    「图是直接从图片档案上传的、没写进 attributes」这种情况。
+    """
+    try:
+        with connect() as con:
+            rows = con.execute(
+                "SELECT url, role, version_no, is_current FROM asset_images "
+                "WHERE asset_id=? AND url<>'' AND (review_status='approved' OR locked=1) "
+                "ORDER BY is_current DESC, version_no DESC",
+                (asset_id,),
+            ).fetchall()
+    except sqlite3.OperationalError:
+        return []  # 老库还没建档案表：当作没有档案
+    picked: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        angle = normalize_angle(row["role"])
+        # 排序已经保证「当前图」和最新版本在前，每个角度只取第一张。
+        if angle not in picked:
+            picked[angle] = {
+                "url": str(row["url"]), "angle": angle,
+                "angle_label": ANGLE_LABELS[angle], "note": "图片档案",
+            }
+    return [picked[angle] for angle in ANGLE_ORDER if angle in picked]
+
+
 def reference_images(snapshot: dict[str, Any] | None, asset: sqlite3.Row | None = None) -> list[dict[str, Any]]:
-    """按版本快照取参考图组；快照里没有就退回资产当前内容。
+    """按版本快照取参考图组；快照里没有就退回资产当前内容，最后才看图片档案。
 
     优先级与「封面」一致：绑定承诺的是当时那一版，资产后来补的图不能偷偷混进来。
+    档案排在最后：`attributes.ref_images` 是用户手填的组，档案是「这个资产通过审核的图」；
+    只在两处都没有时用档案兜底（比如图是直接从图片档案上传的），免得凭空多出参考图。
     """
     source = (snapshot or {}).get("attributes")
     images = normalize_ref_images(source.get("ref_images") if isinstance(source, dict) else None)
     if not images and asset is not None:
         try:
             current = json.loads(asset["attributes"] or "{}")
-        except ValueError:
+        except (ValueError, KeyError, TypeError):
             current = {}
         images = normalize_ref_images(current.get("ref_images") if isinstance(current, dict) else None)
+    if not images and asset is not None:
+        try:
+            asset_id = str(asset["id"] or "")
+        except (KeyError, IndexError, TypeError):
+            asset_id = ""
+        if asset_id:
+            images = _archive_reference_images(asset_id)
     # 封面单独上传过的资产：参考图组里没有正面图时，把封面当正面排在最前。
     # 组里已经标了正面就以用户标注为准，不拿封面去顶替。
     cover = str((snapshot or {}).get("cover_url") or (asset["cover_url"] if asset is not None else "") or "").strip()
@@ -368,6 +409,79 @@ def _write_version(con: sqlite3.Connection, asset: sqlite3.Row, note: str) -> in
     return version_no
 
 
+def point_current_image(
+    asset_id: str,
+    url: str,
+    angle: str = "front",
+    note: str = "",
+    con: sqlite3.Connection | None = None,
+) -> dict[str, Any] | None:
+    """把资产封面和参考图组里「同一角度」的那张一起指向这张图，并记一个新版本。
+
+    为什么单独开一个入口，而不复用 `update_asset`：资产锁定时 `update_asset` 一律 409，
+    但「换回哪一张已通过的图当封面」不是改内容，是改代表图。没有这一步，档案里点了
+    「回滚」只是换了一枚标签——资产卡封面不变，下一镜喂给工作流的参考图也不变。
+
+    锁定资产允许走这里，但只接受已经审核通过的图（由调用方保证），并且照样写版本：
+    镜头绑定钉的是当时那一版，不写新版本就等于让老绑定悄悄换了图。
+
+    传 `con` 时用调用方的事务，档案表与资产表要么一起改、要么都不改；
+    不传就自己开连接（给脚本和独立调用用）。
+    """
+    url = str(url or "").strip()
+    if not url:
+        return None
+    angle = normalize_angle(angle)
+
+    def _run(conn: sqlite3.Connection) -> dict[str, Any] | None:
+        row = conn.execute("SELECT * FROM visual_assets WHERE id=?", (asset_id,)).fetchone()
+        if row is None:
+            return None
+        try:
+            current_attrs = json.loads(row["attributes"] or "{}")
+        except ValueError:
+            current_attrs = {}
+        if not isinstance(current_attrs, dict):
+            current_attrs = {}
+        attrs = dict(current_attrs)
+        # 同一角度的位置留给这张图：先把同 url 的旧条目去掉，再替换。
+        # 组里没有这个角度时不硬塞：正面本来就由封面兜底（reference_images 会补），
+        # 塞进去只会多出一条与封面重复的条目、多写一个空版本。
+        group = normalize_ref_images(attrs.get("ref_images"))
+        out: list[dict[str, Any]] = []
+        replaced = False
+        for image in group:
+            if image["url"] == url:
+                continue
+            if image["angle"] == angle and not replaced:
+                out.append({"url": url, "angle": angle, "note": note or image.get("note") or "当前图"})
+                replaced = True
+            else:
+                out.append({"url": image["url"], "angle": image["angle"], "note": image["note"]})
+        if group:
+            attrs["ref_images"] = ([*out, {"url": url, "angle": angle, "note": note or "当前图"}]
+                                   if not replaced else out)
+        # 组本来就是空的就一个字也不动：正面由封面兜底（reference_images 会补），
+        # 这里只改 cover_url，不凭空多一条重复条目、也不多写一个空版本。
+        new_attrs = canonical_attributes(attrs)
+        if str(row["cover_url"] or "") == url and canonical_attributes(current_attrs) == new_attrs:
+            # 已经是当前图：不重复写版本，免得点两次回滚多出一条空历史。
+            return {"asset": _asset_dict(row), "version_no": int(row["version_no"]), "changed": False}
+        conn.execute(
+            "UPDATE visual_assets SET attributes=?, cover_url=?, updated_at=? WHERE id=?",
+            (json.dumps(new_attrs, ensure_ascii=False), url, now(), asset_id),
+        )
+        fresh = conn.execute("SELECT * FROM visual_assets WHERE id=?", (asset_id,)).fetchone()
+        version_no = _write_version(conn, fresh, note or f"更换当前图（{ANGLE_LABELS[angle]}）")
+        fresh = conn.execute("SELECT * FROM visual_assets WHERE id=?", (asset_id,)).fetchone()
+        return {"asset": _asset_dict(fresh), "version_no": version_no, "changed": True}
+
+    if con is not None:
+        return _run(con)
+    with connect() as own:
+        return _run(own)
+
+
 def _usage(con: sqlite3.Connection, asset_id: str) -> dict[str, Any]:
     refs = [
         {"project_id": r["project_id"], "project_name": r["project_name"], "created_at": r["created_at"]}
@@ -446,9 +560,12 @@ def _binding_view(con: sqlite3.Connection, binding: sqlite3.Row) -> dict[str, An
         except Exception:
             snapshot = {}
     cover_url = str(snapshot.get("cover_url") or (asset["cover_url"] if asset else "") or "")
+    # 音频资产（音色 / 配乐）没有图：绑定它只是「这一镜用这个声音」的备注，
+    # 这里明确返回空图组，别让它以任何形式混进参考图注入。
+    is_audio = str(snapshot.get("asset_type") or (asset["asset_type"] if asset else "")) == "audio"
     # 参考图组：按「正面 > 45° > 侧面」取前三张，每张都带本机路径；
     # 解析不到文件的图照样列出来（带上 path=None），好在界面上说清“这张图丢了”。
-    images = reference_images(snapshot, asset)[:MAX_REFERENCE_IMAGES]
+    images = [] if is_audio else reference_images(snapshot, asset)[:MAX_REFERENCE_IMAGES]
     refs = [
         {**img, "index": i, "path": cover_local_path(img["url"])}
         for i, img in enumerate(images)
@@ -799,6 +916,14 @@ def update_asset(asset_id: str, body: AssetUpdate):
             )
 
         row = _fetch(con, asset_id)
+    # 资产锁定 / 解锁要落到当前那张图上：视频参考图按图片档案取，档案不跟着锁，
+    # 界面就会出现「资产已锁定，但图还是候选」。懒导入避免模块循环。
+    if new_status != current["status"] and new_status in ("locked", "confirmed"):
+        try:
+            from app import asset_images as _asset_images
+            _asset_images.sync_asset_lock(asset_id, new_status == "locked")
+        except Exception:  # pragma: no cover - 档案同步失败不该回滚资产本身的保存
+            pass
     return {
         "status": "ok",
         "asset": _asset_dict(row),

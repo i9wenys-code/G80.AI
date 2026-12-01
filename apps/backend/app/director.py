@@ -122,10 +122,27 @@ def save(project_id:str,episode_no:int,body:PlanInput):
         return store_plan(con,project_id,episode_no,body)
 
 
+def _card_stale_reason(con,pid,number,brief,card):
+    """把「导演卡过期」拆成具体原因：笼统的一句话看不出该改剧本、改阐述还是重封卡。"""
+    if not brief:return '还没有项目导演创作阐述（导演工作台第 0 集），先填完并确认。'
+    if not card:return '还没有本集导演卡，先在导演工作台填写并确认。'
+    if not brief['confirmed']:return '项目导演创作阐述尚未确认，先确认阐述再看本集导演卡。'
+    try:digest=script_hash(con,pid,number)
+    except HTTPException:return '本集剧本还没保存（分集文件与版本），先保存剧本再重封导演卡。'
+    if card['script_hash']!=digest:
+        return ('剧本或关联资产在本集导演卡确认之后改过（指纹对不上），导演卡已过期；'
+                '核对后点「只重封导演卡」重新确认，或运行 80era-开始.cmd → [4]。')
+    if card['brief_revision']!=brief['revision']:
+        return ('创作阐述改过而本集导演卡没跟着重封，先重新确认本集导演卡。')
+    if not card['confirmed']:return '本集导演卡还没确认，在导演工作台点确认。'
+    return '本集导演卡当前无效，请到导演工作台核对后重新确认。'
+
+
 def generation_context(pid,number,script):
     with connect() as con:
         rows=plans(con,pid);brief=next((r for r in rows if r['episode_no']==0),None);card=next((r for r in rows if r['episode_no']==number),None)
-        if not brief or not card or not brief['effective_confirmed'] or not card['effective_confirmed']:raise HTTPException(409,'本集导演卡尚未确认或已过期，请先核对导演工作台。')
+        if not card or not card['effective_confirmed']:
+            raise HTTPException(409,_card_stale_reason(con,pid,number,brief,card))
         if hashlib.sha256(script.strip().encode()).hexdigest()!=hashlib.sha256(con.execute('SELECT script FROM project_file_episodes WHERE project_id=? AND episode_no=?',(pid,number)).fetchone()['script'].strip().encode()).hexdigest():raise HTTPException(409,'当前输入与导演卡对应的已保存剧本不一致，请保存剧本后重新确认导演卡。')
         assets=[{'asset_id':r['asset_id'],'version_no':r['version_no'],'setting':json.loads(r['snapshot'])} for r in con.execute("SELECT r.* FROM visual_assets a JOIN project_file_asset_refs r ON r.asset_id=a.id JOIN project_file_episodes e ON e.id=r.episode_id WHERE e.project_id=? AND e.episode_no=? AND a.status='locked'",(pid,number))]
     context=json.dumps({'导演创作阐述':brief['payload'],'单集导演卡':card['payload'],'已锁定资产设定':assets},ensure_ascii=False)

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from './api'
 import { useCurrentProject } from './currentProject'
-import { AlertTriangle, Check, CheckCircle2, CircleDashed, Download, FileSignature, LoaderCircle, Printer, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Check, CheckCircle2, CircleDashed, Download, FileSignature, LoaderCircle, Printer, RefreshCw, Table2 } from 'lucide-react'
 
 /**
  * 交接确认单（D6）：把交付前该核对的证据排成一张纸，末尾留三级签字。
@@ -14,6 +14,12 @@ import { AlertTriangle, Check, CheckCircle2, CircleDashed, Download, FileSignatu
 type Check = { key: string; label: string; status: 'ok' | 'warn' | 'missing'; label_text: string; detail: string; hint: string }
 type QcBlock = { stage: string; total: number; decided: number; pass: number; fail: number; na: number; pending: string[]; fails: { code: string; shot_code: string; episode: string; note: string; task_id: string | null }[] }
 type Order = { label: string; owner: string; item_code: string; shot_code: string; episode: string | number; status: string; timecode: string; note: string }
+/** 交付清单的一行：每个资产用哪张图、审到哪一步。和导出的 CSV 同一份数据。 */
+type AssetRow = {
+  asset_id: string; name: string; type: string; code: string; status: string; version: number
+  current_url: string; images: number; pending: number; approved: number; locked: number
+  owner: string; shared: boolean
+}
 type Sheet = {
   project: { id: string; name: string; type: string; description: string }
   scope: { episode_no: number | null; episode_title: string; label: string; episode_count: number }
@@ -24,6 +30,7 @@ type Sheet = {
   warnings: Check[]
   qc: Record<string, QcBlock>
   assets: { total: number; locked: number; characters: number; with_figure: number }
+  asset_rows?: AssetRow[]
   rework: { total: number; unassigned: number; open: number; items: Order[] }
   signatures: { level: string; party: string; role: string; name: string; date: string; signature: string }[]
   generated_at: string
@@ -67,13 +74,20 @@ export default function HandoffSheet() {
       .catch(() => setReleases([]))
   }, [pid])
 
-  const downloadUrl = useMemo(() => {
-    if (!pid) return ''
+  const querySuffix = useMemo(() => {
     const query = new URLSearchParams()
     if (episode) query.set('episode_no', episode)
     if (version) query.set('version', version)
-    return apiUrl(`/api/v1/projects/${encodeURIComponent(pid)}/handoff/sheet.md` + (query.toString() ? '?' + query.toString() : ''))
-  }, [pid, episode, version])
+    return query.toString() ? '?' + query.toString() : ''
+  }, [episode, version])
+
+  const downloadUrl = useMemo(() => pid
+    ? apiUrl(`/api/v1/projects/${encodeURIComponent(pid)}/handoff/sheet.md${querySuffix}`) : '',
+    [pid, querySuffix])
+  // 资产清单单独一发：确认单给签字的人看，清单给做表的人核，同一个范围和版本。
+  const csvUrl = useMemo(() => pid
+    ? apiUrl(`/api/v1/projects/${encodeURIComponent(pid)}/handoff/assets.csv${querySuffix}`) : '',
+    [pid, querySuffix])
 
   if (!project) {
     return <section className="panel handoff-page">
@@ -107,6 +121,9 @@ export default function HandoffSheet() {
       {data
         ? <a className="primary-button" href={downloadUrl} download><Download size={14}/> 导出 Markdown</a>
         : <button className="primary-button" disabled><Download size={14}/> 导出 Markdown</button>}
+      {data
+        ? <a className="outline-button" href={csvUrl} download><Table2 size={14}/> 导出资产清单 CSV</a>
+        : <button className="outline-button" disabled><Table2 size={14}/> 导出资产清单 CSV</button>}
       <button className="outline-button" onClick={() => window.print()} disabled={!data}><Printer size={14}/> 打印</button>
     </div>
 
@@ -126,6 +143,8 @@ function apiUrl(path: string) {
 function SheetBody({ data }: { data: Sheet }) {
   const release = data.release
   const spec = data.spec
+  // 旧后端没有 asset_rows：整张资产表不显示，确认单其余部分照常可用。
+  const rows = data.asset_rows ?? []
   return <div className="ho-sheet">
     <header className="ho-head">
       <div><div className="eyebrow">DELIVERY HANDOFF</div><h2>交付交接确认单 · {data.project.name}</h2>
@@ -199,6 +218,27 @@ function SheetBody({ data }: { data: Sheet }) {
           </div>
         })}
       </div>
+
+      {rows.length > 0 && <>
+        <p><b>资产清单</b>：共 {rows.length} 个资产。当前图、审核数与导出的 CSV 同源。</p>
+        <table className="ho-table ho-assets">
+          <thead><tr><th>名称</th><th>类型</th><th>编号</th><th>状态</th><th>版本</th>
+            <th>当前图</th><th>图片</th><th>待审核</th><th>已通过</th><th>已锁定</th></tr></thead>
+          <tbody>{rows.map(row => <tr key={row.asset_id}>
+            <td>
+              {/* 核对时看到哪个资产不对，点名字直接进它的档案，不用再去资产库翻。 */}
+              <Link className="ho-asset-link" to={`/assets?asset=${encodeURIComponent(row.asset_id)}`}>{row.name}</Link>
+              {row.shared && <em className="ho-shared">共享 · {row.owner}</em>}
+            </td>
+            <td>{row.type}</td><td className="code">{row.code || '—'}</td>
+            <td>{row.status}</td><td>v{row.version}</td>
+            <td className="code ho-cover-cell" title={row.current_url}>{row.current_url || '—'}</td>
+            <td className={row.images ? '' : 'ho-zero'}>{row.images}</td>
+            <td className={row.pending ? 'ho-pending' : 'ho-zero'}>{row.pending}</td>
+            <td>{row.approved}</td><td>{row.locked}</td>
+          </tr>)}</tbody>
+        </table>
+      </>}
 
       {data.rework.total ? <>
         <p><b>修改单</b>：共 {data.rework.total} 张，未指派 {data.rework.unassigned} 张，待处理 {data.rework.open} 张。</p>

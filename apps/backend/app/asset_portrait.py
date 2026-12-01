@@ -30,7 +30,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.main import MEDIA_ROOT, connect, now
-from app import project_spec, visual_assets, quick_test, workstation_bridge
+from app import asset_images, pipeline_workflows, project_spec, visual_assets, quick_test, workstation_bridge
 from app.visual_assets import ANGLE_LABELS, ANGLE_ORDER, normalize_ref_images
 
 router = APIRouter(prefix="/api/v1/asset-portraits", tags=["asset-portraits"])
@@ -75,6 +75,8 @@ BASE_NEGATIVE = ("低清，模糊，五官变形，多手多指，肢体错乱�
 
 # 云端返回的图可能是 b64，也可能是一个 URL（DALL·E 默认）。上限防止把内存打满。
 MAX_CLOUD_BYTES = 64 * 1024 * 1024
+# 档案里记几张参考图：和参考图组上限一致，多记没意义，还会让档案变长。
+MAX_RECORDED_REFS = 8
 CLOUD_SIZES = ("1024x1024", "1024x1536", "1536x1024")
 ASPECT_TO_CLOUD = {"9:16": "1024x1536", "4:5": "1024x1536", "1:1": "1024x1024", "16:9": "1536x1024"}
 
@@ -116,6 +118,29 @@ init_tables()
 # ---------------------------------------------------------------- 模型清单
 
 
+# 管线 05 声明的本地文生图，文件名是 <workflow>.workflow.json，界面上不显示扩展名。
+_PIPELINE_LABELS = {
+    "t2i-qwen": "Qwen-Image 2.1 文生图（管线 05·本地）",
+}
+
+# 管线 05 列过、但本机还没有适配器的云端生图。列出来是为了让「可选模型」和流程图一致；
+# 一条也不标可用——没接入就是没接入，点了只会失败，不如把接入方式直接写在原因里。
+_PIPELINE_CLOUD_IMAGE = (
+    {"slug": "nano-banana", "label": "香蕉 Nano Banana", "vendor": "Google",
+     "env": "NANO_BANANA_CLOUD_API_KEY", "note": "角色一致性与参考图融合"},
+    {"slug": "midjourney", "label": "Midjourney", "vendor": "Midjourney",
+     "env": "MIDJOURNEY_CLOUD_API_KEY", "note": "风格化与主视觉"},
+    {"slug": "seedream", "label": "即梦 Seedream", "vendor": "字节跳动",
+     "env": "SEEDREAM_CLOUD_API_KEY", "note": "国产文生图"},
+    {"slug": "qwen-image", "label": "通义万相 Qwen-Image", "vendor": "阿里巴巴",
+     "env": "QWEN_IMAGE_CLOUD_API_KEY", "note": "开源权重可本地部署"},
+    {"slug": "ernie-vilg", "label": "文心一格 ERNIE-ViLG", "vendor": "百度",
+     "env": "ERNIE_VILG_CLOUD_API_KEY", "note": "国产文生图"},
+    {"slug": "cogview", "label": "智谱 CogView", "vendor": "智谱 AI",
+     "env": "COGVIEW_CLOUD_API_KEY", "note": "开源权重可本地部署"},
+)
+
+
 def _local_workflows() -> list[Path]:
     """只认文件名里带「文生图 / t2i / txt2img / text2image」的工作流。
 
@@ -144,6 +169,142 @@ def _loopback(base_url: str) -> bool:
     return bool(re.match(r"^http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/|$)", (base_url or "").strip()))
 
 
+def _pipeline_label(stem: str) -> str:
+    return _PIPELINE_LABELS.get(stem, f"{stem}（管线本地）")
+
+
+def _pipeline_raw() -> list[dict[str, Any]]:
+    """管线目录里声明的本地能力（只读文件，不联网）。
+
+    每条都带 label / detail / sizes / snap：界面直接用来显示「多大、几步」，
+    生成时也用同一份 sizes 决定出图尺寸，不在前端再写一套。
+    """
+    out: list[dict[str, Any]] = []
+    for item in pipeline_workflows.capability_entries("image.generate"):
+        spec = item.get("spec") if isinstance(item.get("spec"), dict) else {}
+        stem = str(item.get("workflow") or "").removesuffix(".workflow.json")
+        models = spec.get("models") if isinstance(spec.get("models"), dict) else {}
+        unet = str(models.get("unet") or "")
+        sizes = spec.get("sizes") if isinstance(spec.get("sizes"), dict) else {}
+        first = next((v for v in sizes.values() if isinstance(v, list) and len(v) == 2), None)
+        bits: list[str] = []
+        if first:
+            bits.append(f"{int(first[0])}×{int(first[1])}")
+        if spec.get("steps"):
+            bits.append(f"{spec['steps']} 步")
+        if isinstance(spec.get("cfg"), (int, float)):
+            bits.append(f"cfg {spec['cfg']}")
+        if "int8" in unet:
+            bits.append("int8")
+        out.append({
+            **item,
+            "label": _pipeline_label(stem),
+            "engine": unet or stem,
+            "detail": " · ".join(bits),
+            "sizes": sizes,
+            "snap": int(spec.get("snap") or 16),
+            "steps": spec.get("steps"),
+        })
+    return out
+
+
+def _ui_entries() -> list[dict[str, Any]]:
+    """ComfyUI 用户工作流目录里的文生图（UI 格式，由工作流自己决定模型）。"""
+    out: list[dict[str, Any]] = []
+    for path in _local_workflows():
+        out.append({
+            "id": "local:" + path.name,
+            "mode": "local",
+            "kind": "ui",
+            "workflow": path.name,
+            "folder": str(path.parent),
+            "label": path.stem,
+            "engine": "",
+            "detail": "ComfyUI 用户工作流",
+            "available": True,
+            "reason": "",
+        })
+    if out:
+        return out
+    folder = Path(quick_test.COMFY_WF_DIR)
+    missing = folder / quick_test.T2I_WORKFLOW
+    return [{
+        "id": "local:" + quick_test.T2I_WORKFLOW,
+        "mode": "local",
+        "kind": "ui",
+        "workflow": quick_test.T2I_WORKFLOW,
+        "folder": str(folder),
+        "label": Path(quick_test.T2I_WORKFLOW).stem,
+        "engine": "",
+        "detail": "ComfyUI 用户工作流",
+        "available": False,
+        "reason": f"未找到文生图工作流：{missing}（可在 ComfyUI 里另存一份工作流）",
+    }]
+
+
+def _probe_pipeline(entries: list[dict[str, Any]], object_info: dict[str, Any] | None = None) -> str:
+    """ComfyUI 在跑时顺带核一次节点；不在跑就只提示「先启动」，不把条目判死。
+
+    返回一句给界面看的说明（ComfyUI 未连上时非空）。
+    """
+    if not entries:
+        return ""
+    if object_info is None:
+        try:
+            object_info = quick_test.comfy_get("/object_info", timeout=2.5)
+        except Exception:
+            return "未检测到本机 ComfyUI（8188 未连上）；本地条目仍可选，生成前先启动 ComfyUI。"
+    if not isinstance(object_info, dict) or not object_info:
+        return "ComfyUI 返回的节点清单为空，无法核对本地工作流；生成时会再检查一次。"
+    for entry in entries:
+        if not entry.get("available"):
+            continue
+        try:
+            workflow, _bind, _spec = pipeline_workflows.load(entry)
+        except ValueError as exc:
+            entry["available"] = False
+            entry["reason"] = str(exc)
+            continue
+        missing = pipeline_workflows.missing_nodes(workflow, object_info)
+        if missing:
+            entry["available"] = False
+            entry["reason"] = (
+                "本机 ComfyUI 缺少工作流用到的节点：" + "、".join(missing[:6])
+                + ("…" if len(missing) > 6 else "")
+                + "。先更新对应自定义节点，或改选别的文生图工作流。"
+            )
+    return ""
+
+
+def _probe_ui_prompt(entries: list[dict[str, Any]], object_info: dict[str, Any] | None) -> None:
+    """用户工作流：先转成 API 再看提示词有没有地方可写。
+
+    转一次就能提前发现「文本节点是孤岛」这类工作流——不标出来，用户点生成才撞 400。
+    只标注不封杀：转换失败或节点认不全时保持可选项，真正的判断留给生成时的具体报错。
+    """
+    if not entries or not isinstance(object_info, dict) or not object_info:
+        return
+    from app.workflow_convert import convert_ui_to_api, load_ui_workflow
+    from app.full_episode import has_prompt_entry, prompt_entry_points
+    for entry in entries:
+        if not entry.get("available"):
+            continue
+        path = Path(entry["folder"]) / entry["workflow"]
+        try:
+            wf = convert_ui_to_api(load_ui_workflow(path), object_info)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # 转换失败的原因由生成接口报，不在列表里猜
+        if has_prompt_entry(wf):
+            entry["prompt_ready"] = True
+            continue
+        hints = prompt_entry_points(wf)
+        entry["prompt_ready"] = False
+        entry["detail"] = (
+            "ComfyUI 用户工作流 · 提示词没有写入点"
+            + (f"（有 {'、'.join(hints[:3])}，但没连到采样器）" if hints else "（没有文本节点）")
+        )
+
+
 def _cloud_entries() -> list[dict[str, Any]]:
     """云端候选项：只列真实配置过的，缺 Key / 缺地址就带原因标不可用。
 
@@ -151,7 +312,7 @@ def _cloud_entries() -> list[dict[str, Any]]:
     """
     out: list[dict[str, Any]] = []
     defaults = {"openai": "gpt-image-1", "minimax": "", "custom": ""}
-    labels = {"openai": "OpenAI 图像", "minimax": "MiniMax 图像", "custom": "自定义 OpenAI 兼容接口"}
+    labels = {"openai": "OpenAI 图像（gpt-image）", "minimax": "MiniMax 图像", "custom": "自定义 OpenAI 兼容接口"}
     for provider_id in ("openai", "custom", "minimax"):
         try:
             cfg = workstation_bridge._provider_config(provider_id)
@@ -178,41 +339,69 @@ def _cloud_entries() -> list[dict[str, Any]]:
         out.append({
             "id": f"cloud:{provider_id}",
             "mode": "cloud",
+            "kind": "provider",
             "provider_id": provider_id,
             "label": labels[provider_id],
             "model": model,
             "base_url": base,
+            "detail": ("已配置：" + base) if base else "未配置接口地址",
             "available": available,
             "reason": reason,
             "needs_model": not bool((cfg.get("default_model") or "").strip()) and provider_id != "minimax",
+        })
+    for item in _PIPELINE_CLOUD_IMAGE:
+        env = item["env"]
+        has_key = bool(os.environ.get(env))
+        out.append({
+            "id": "cloud:" + item["slug"],
+            "mode": "cloud",
+            "kind": "planned",
+            "provider_id": item["slug"],
+            "label": item["label"],
+            "model": "",
+            "base_url": "",
+            "detail": f"{item['vendor']} · {item['note']}",
+            "available": False,
+            "reason": (
+                f"已检测到 {env}，但 {item['vendor']} 的图像接口还没接入（各家协议不同）。"
+                "现在要用：到「本地 / 云端引擎 → 自定义兼容接口」填该厂商的 OpenAI 兼容端点与图像模型 ID，再回这里选「自定义 OpenAI 兼容接口」。"
+                if has_key else
+                f"未接入：{item['vendor']} 的图像适配器还没实现，也没有 {env}。"
+                "要现在用，请把「本地 / 云端引擎 → 自定义兼容接口」指向该厂商的 OpenAI 兼容端点。"
+            ),
+            "needs_model": False,
         })
     return out
 
 
 @router.get("/models")
 def list_models() -> dict[str, Any]:
-    """可选生成模型：本地是 ComfyUI 工作流，云端是已配置的 Provider。"""
-    workflows = _local_workflows()
-    local: list[dict[str, Any]] = []
-    for path in workflows:
-        local.append({
-            "id": "local:" + path.name,
-            "mode": "local",
-            "workflow": path.name,
-            "label": path.stem,
-            "available": True,
-            "reason": "",
-        })
-    if not local:
-        folder = Path(quick_test.COMFY_WF_DIR)
-        local.append({
-            "id": "local:" + quick_test.T2I_WORKFLOW,
-            "mode": "local",
-            "workflow": quick_test.T2I_WORKFLOW,
-            "label": Path(quick_test.T2I_WORKFLOW).stem,
-            "available": False,
-            "reason": f"未找到文生图工作流：{folder / quick_test.T2I_WORKFLOW}（可在 ComfyUI 里另存一份 API 工作流）",
-        })
+    """可选生成模型：本地 = 管线 05 声明的文生图 + ComfyUI 用户工作流；云端 = Provider + 规划中的厂商。
+
+    顺序有讲究：管线条目排在最前，因为那是流程图里写明的「05 主力」；用户自己另存的
+    ComfyUI 工作流跟在后面，仍可随时切过去。
+    """
+    folder, _manifest = pipeline_workflows.find_manifest()
+    pipeline = _pipeline_raw()
+    ui = _ui_entries()
+    # 有本地条目才去问 ComfyUI 要节点清单：没有条目时白等 2.5 秒超时。
+    object_info = None
+    if pipeline or ui:
+        try:
+            object_info = quick_test.comfy_get("/object_info", timeout=2.5)
+        except Exception:
+            object_info = None
+    comfy_note = _probe_pipeline(pipeline, object_info)
+    _probe_ui_prompt(ui, object_info)
+    local = pipeline + ui
+    if not folder:
+        checked = "；".join(str(p) for p in pipeline_workflows.candidate_dirs()[:4])
+        pipeline_note = (
+            "未找到管线目录（workflows\\manifest.json），管线里声明的文生图不会出现在列表里。"
+            f"已查：{checked}。可用环境变量 80ERA_WORKFLOW_DIR 指定目录。"
+        )
+    else:
+        pipeline_note = f"管线目录：{folder}"
     cloud = _cloud_entries()
     default = next((x["id"] for x in local if x["available"]), "") \
         or next((x["id"] for x in cloud if x["available"]), "")
@@ -223,7 +412,16 @@ def list_models() -> dict[str, Any]:
         "default_size": "1024x1536",
         "sizes": list(CLOUD_SIZES),
         "angles": [{"id": a, "label": ANGLE_LABELS[a]} for a in GENERATABLE_ANGLES],
-        "note": "本地走 ComfyUI 文生图工作流，不产生费用；云端每次调用都会计费，需勾选确认后再生成。",
+        "pipeline": {"found": bool(folder), "dir": str(folder or ""), "note": pipeline_note},
+        "comfy_note": comfy_note,
+        "routing": {
+            "rule": "05 分流：Q1 隐私或不可上云 → 本地；Q2 主角 / 反复出场角色定妆 → 云端；"
+                    "Q3 交付级画质、复杂多人同框 → 云端；都没命中的背景、草案、占位 → 本地。",
+            "local": "本地池：隐私敏感素材、背景纹理道具、草图占位、批量初筛——离线、不产生费用。",
+            "cloud": "云端池：主角与核心配角定妆、关键场景与封面、高一致性画面——按次计费。",
+        },
+        "note": "本地走 ComfyUI 文生图工作流，不产生费用；云端每次调用都会计费，需勾选确认后再生成。"
+                "规划中的厂商条目只做登记，未接入前不会替你发起调用。",
     }
 
 
@@ -309,7 +507,7 @@ def _local_generate(workflow_name: str, prompt: str, negative: str,
                     width: int, height: int, run_id: str) -> bytes:
     """跑一次本机文生图工作流，返回图片字节。每一步失败都带明确原因。"""
     from app.workflow_convert import convert_ui_to_api, load_ui_workflow, validate_api_workflow
-    from app.full_episode import _inject_prompt
+    from app.full_episode import _inject_prompt, prompt_entry_points
     from app.trial_production import _workflow_has_text
 
     path = Path(quick_test.COMFY_WF_DIR) / workflow_name
@@ -341,9 +539,17 @@ def _local_generate(workflow_name: str, prompt: str, negative: str,
             inputs["width"] = int(width)
             inputs["height"] = int(height)
     if not _workflow_has_text(wf, prompt):
+        # 认得的入口已经从「KSampler 正向」扩到 guider 链与直写 prompt 的节点，
+        # 还写不进去，就把这份工作流里实际有的文本节点列出来，用户才能对着改。
+        hints = prompt_entry_points(wf)
+        found = ("这份工作流里有文本节点（" + "、".join(hints[:4]) + "），"
+                 "但没有一条通到采样器的提示词入口。"
+                 if hints else "这份工作流里没有任何文本输入节点。")
         raise HTTPException(
-            400, "工作流里找不到可写提示词的节点（没有 KSampler 的正/负向连线）。"
-                 "请换一份 API 格式的文生图工作流。"
+            400, f"提示词写不进这份工作流（{workflow_name}）：" + found
+                 + "请换一份文生图工作流"
+                 "（管线里的 Qwen-Image，或带 KSampler 正/负向连线的 z-image文生图.json），"
+                 "或者在 ComfyUI 里把文本节点接到采样器上再导出 API 格式。"
         )
 
     try:
@@ -357,6 +563,85 @@ def _local_generate(workflow_name: str, prompt: str, negative: str,
     if not image:
         raise HTTPException(502, "工作流执行完成但没有产出图片")
     return Path(image["path"]).read_bytes()
+
+
+def _pipeline_entry(model_id: str) -> dict[str, Any]:
+    """按 model_id 找回管线条目。找不到就报 400，不拿别的模型凑数。"""
+    for entry in _pipeline_raw():
+        if entry["id"] == model_id:
+            return entry
+    raise HTTPException(400, "未知的管线工作流：" + (model_id or "空"))
+
+
+def _pipeline_generate(entry: dict[str, Any], prompt: str, negative: str,
+                       width: int, height: int, run_id: str) -> bytes:
+    """跑一次管线声明的 API 格式工作流。
+
+    与 UI 工作流那条路的区别：这里不做 UI→API 转换，参数靠同目录的 `.bind.json`
+    写进指定节点的 inputs。没有绑定文件就没法把提示词送进去，直接说清楚。
+    """
+    from app.workflow_convert import validate_api_workflow
+    from app.trial_production import _workflow_has_text
+
+    try:
+        workflow, bind, spec = pipeline_workflows.load(entry)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not bind:
+        raise HTTPException(
+            400, f"工作流缺少参数绑定：{entry.get('folder')}\\{entry.get('workflow')} 旁边没有 .bind.json。"
+                 "没有绑定就无法写入提示词，请补上绑定文件再生成。"
+        )
+
+    try:
+        object_info = quick_test.comfy_get("/object_info", timeout=25)
+    except Exception as exc:
+        raise HTTPException(
+            503, f"本机 ComfyUI 不可达：{quick_test.COMFY_URL}（{type(exc).__name__}）。请先启动 ComfyUI 再生成。"
+        ) from exc
+    missing = pipeline_workflows.missing_nodes(workflow, object_info)
+    if missing:
+        raise HTTPException(
+            400, "本机 ComfyUI 缺少工作流用到的节点：" + "、".join(missing[:6])
+                 + "（先更新对应自定义节点，或改选别的文生图工作流）"
+        )
+
+    wf, _skipped = pipeline_workflows.apply_params(
+        workflow, bind, spec, prompt, negative, width, height, abs(hash(run_id)) % 100000, run_id,
+    )
+    problems = validate_api_workflow(wf)
+    if problems:
+        raise HTTPException(400, "工作流校验失败：" + "; ".join(problems[:3]))
+    if not _workflow_has_text(wf, prompt):
+        raise HTTPException(
+            400, f"提示词没有写进工作流（{entry.get('workflow')}）。"
+                 "请检查 .bind.json 里 prompt 指向的节点/输入名是否与工作流一致。"
+        )
+
+    try:
+        result = quick_test.comfy_run(wf, run_id, timeout_seconds=900)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"本机生成失败：{str(exc)[:600]}") from exc
+
+    image = next((f for f in result.get("files", []) if f.get("kind") in ("images", "gifs")), None)
+    if not image:
+        raise HTTPException(502, "工作流执行完成但没有产出图片")
+    return Path(image["path"]).read_bytes()
+
+
+def _pipeline_size(entry: dict[str, Any], project_size: dict[str, Any]) -> tuple[int, int]:
+    """按项目画幅取管线声明里的尺寸，再对齐到它要求的步长。"""
+    sizes = entry.get("sizes") if isinstance(entry.get("sizes"), dict) else {}
+    aspect = str(project_size.get("aspect_ratio") or "")
+    pair = sizes.get(aspect)
+    if isinstance(pair, list) and len(pair) == 2:
+        width, height = int(pair[0]), int(pair[1])
+    else:
+        width, height = int(project_size["width"]), int(project_size["height"])
+    snap = int(entry.get("snap") or 16)
+    return _snap(width, snap), _snap(height, snap)
 
 
 def _download(url: str, timeout: int = 120) -> bytes:
@@ -446,6 +731,13 @@ class GenerateRequest(BaseModel):
     confirm_cloud: bool = False
 
 
+def _has_image(media_id: str) -> bool:
+    if not media_id:
+        return False
+    with connect() as con:
+        return bool(con.execute("SELECT 1 FROM asset_images WHERE media_id=?", (media_id,)).fetchone())
+
+
 def _asset_or_404(asset_id: str) -> dict[str, Any]:
     try:
         return visual_assets.get_asset(asset_id)["asset"]
@@ -455,10 +747,30 @@ def _asset_or_404(asset_id: str) -> dict[str, Any]:
         raise HTTPException(404, "资产不存在：" + asset_id) from exc
 
 
+def _picture_asset(asset_id: str) -> dict[str, Any]:
+    """音色 / 配乐这类音频资产没有「定妆图」：直接说清楚，别拿角色的提示词套上去出一张人物照。"""
+    asset = _asset_or_404(asset_id)
+    if str(asset.get("asset_type") or "") == "audio":
+        raise HTTPException(400, "音频资产（音色 / 配乐 / 音效）没有定妆图，请在资产设定里填写音色与使用说明。")
+    return asset
+
+
 def _job_dict(row) -> dict[str, Any]:
     item = dict(row)
     item["angle_label"] = ANGLE_LABELS.get(item.get("angle"), "正面")
     return item
+
+
+def _refs_for_record(attrs: dict[str, Any]) -> list[dict[str, Any]]:
+    """记进图片档案的「参考图」：只存地址和角度，不存本地路径。
+
+    路径会随数据目录搬家失效；地址是稳定的，取图时再解析。
+    """
+    return [
+        {"url": img["url"], "angle": img.get("angle") or "", "note": img.get("note") or ""}
+        for img in normalize_ref_images(attrs.get("ref_images"))[:MAX_RECORDED_REFS]
+        if img.get("url")
+    ]
 
 
 def _sync_front(attrs: dict[str, Any], url: str) -> None:
@@ -489,7 +801,7 @@ def prompt_preview(asset_id: str, angle: str = Query(default="front"), extra: st
     """给界面看的提示词正文：与生成时同一段代码算出来，避免前后端各写一套。"""
     if angle not in GENERATABLE_ANGLES:
         raise HTTPException(400, "只支持预览正面 / 45° / 侧面三张的提示词：" + angle)
-    asset = _asset_or_404(asset_id)
+    asset = _picture_asset(asset_id)
     return {
         "angle": angle,
         "angle_label": ANGLE_LABELS[angle],
@@ -514,7 +826,7 @@ def generate(asset_id: str, body: GenerateRequest) -> dict[str, Any]:
     """生成一张（单角度）。多角度由界面顺序发起，进度能一格一格显示。"""
     if body.angle not in GENERATABLE_ANGLES:
         raise HTTPException(400, "只支持生成正面 / 45° / 侧面三张（其余角度请手动补图）")
-    asset = _asset_or_404(asset_id)
+    asset = _picture_asset(asset_id)
     if asset.get("status") == "locked" and body.apply != "none":
         raise HTTPException(409, "资产已锁定，生成的图不能直接写入。请先解锁，或先生成但不写入。")
     if body.mode == "cloud" and not body.confirm_cloud:
@@ -527,17 +839,34 @@ def generate(asset_id: str, body: GenerateRequest) -> dict[str, Any]:
     run_id = "portrait-" + uuid.uuid4().hex[:10]
 
     if body.mode == "local":
-        workflow = body.model_id[len("local:"):] if body.model_id.startswith("local:") else body.model_id
-        workflow = workflow or quick_test.T2I_WORKFLOW
-        model_label = Path(workflow).stem
-        width = _snap(spec["width"])
-        height = _snap(spec["height"])
-        size = f"{width}x{height}"
-        data = _local_generate(workflow, prompt, negative, width, height, run_id)
-        model_id = "local:" + workflow
+        if body.model_id.startswith("local:pipeline:"):
+            entry = _pipeline_entry(body.model_id)
+            if not entry.get("available"):
+                raise HTTPException(400, entry.get("reason") or ("管线工作流不可用：" + body.model_id))
+            width, height = _pipeline_size(entry, spec)
+            size = f"{width}x{height}"
+            data = _pipeline_generate(entry, prompt, negative, width, height, run_id)
+            model_id = entry["id"]
+            model_label = entry["label"]
+            workflow = entry["workflow"]
+        else:
+            workflow = body.model_id[len("local:"):] if body.model_id.startswith("local:") else body.model_id
+            workflow = workflow or quick_test.T2I_WORKFLOW
+            model_label = Path(workflow).stem
+            width = _snap(spec["width"])
+            height = _snap(spec["height"])
+            size = f"{width}x{height}"
+            data = _local_generate(workflow, prompt, negative, width, height, run_id)
+            model_id = "local:" + workflow
     else:
         provider_id = body.model_id[len("cloud:"):] if body.model_id.startswith("cloud:") else body.model_id
         if provider_id not in ("openai", "minimax", "custom"):
+            planned = next((x["label"] for x in _PIPELINE_CLOUD_IMAGE if x["slug"] == provider_id), "")
+            if planned:
+                raise HTTPException(
+                    400, f"{planned} 的图像接口还没接入，不会替你发起调用。"
+                         "要用的话，把「本地 / 云端引擎 → 自定义兼容接口」指向该厂商的 OpenAI 兼容端点。"
+                )
             raise HTTPException(400, "未知的云端 Provider：" + (provider_id or "空"))
         size = body.size if re.fullmatch(r"\d{3,4}x\d{3,4}", body.size or "") else \
             ASPECT_TO_CLOUD.get(str(spec.get("aspect_ratio") or ""), "1024x1536")
@@ -549,6 +878,16 @@ def generate(asset_id: str, body: GenerateRequest) -> dict[str, Any]:
     media_id, url = _store_bytes(data)
     applied = "none"
     updated_asset: dict[str, Any] | None = None
+    # 生成出来的图先建档、但一律 pending：审核是人工动作，程序不替用户判定。
+    image = asset_images.record_image(
+        url=url, asset_type=str(asset.get("asset_type") or "character"),
+        asset_id=asset_id, project_id=project_id or "",
+        subject_name=str(asset.get("name") or ""),
+        media_id=media_id, filename=url.rsplit("/", 1)[-1],
+        role=body.angle, source="generate", model_id=model_id, model_label=model_label,
+        prompt=prompt, negative=negative, ref_images=_refs_for_record(asset.get("attributes") or {}),
+        note=f"{ANGLE_LABELS[body.angle]} · {model_label}",
+    )
 
     if body.apply != "none":
         attrs = dict(asset.get("attributes") or {})
@@ -570,6 +909,12 @@ def generate(asset_id: str, body: GenerateRequest) -> dict[str, Any]:
         )
         updated_asset = result["asset"]
         applied = body.apply
+        # 写入封面/参考图后，把这一张标成当前图，并补登记更新后新出现的图
+        # （比如「另存为参考图」会把旧正面图从封面位置挤下来，那张也得有档案）。
+        if body.apply == "cover":
+            # 只有设成封面才是「当前图」；加参考图不改封面。
+            asset_images.mark_current(media_id, role=body.angle)
+        asset_images.sync_from_asset(asset_id)
 
     ts = now()
     job_id = "apj-" + uuid.uuid4().hex[:12]
@@ -582,7 +927,7 @@ def generate(asset_id: str, body: GenerateRequest) -> dict[str, Any]:
              prompt, negative, size, media_id, url, applied, "succeeded", "", ts),
         )
         row = con.execute("SELECT * FROM asset_portrait_jobs WHERE id=?", (job_id,)).fetchone()
-    return {"job": _job_dict(row), "asset": updated_asset}
+    return {"job": _job_dict(row), "asset": updated_asset, "image": image}
 
 
 class ApplyRequest(BaseModel):
@@ -623,4 +968,20 @@ def apply_job(job_id: str, body: ApplyRequest) -> dict[str, Any]:
     )
     with connect() as con:
         con.execute("UPDATE asset_portrait_jobs SET applied=? WHERE id=?", (body.apply, job_id))
+    # 回填时如果这张图还没有档案（老生成记录），这里补登记；再把它标成当前图。
+    if not _has_image(str(job["media_id"] or "")):
+        asset_images.record_image(
+            url=job["url"], asset_type=str(asset.get("asset_type") or "character"),
+            asset_id=asset["id"], project_id=str(asset.get("project_id") or ""),
+            subject_name=str(asset.get("name") or ""),
+            media_id=str(job["media_id"] or ""), filename=str(job["url"]).rsplit("/", 1)[-1],
+            role=body.angle, source="adopt", model_id=str(job["model_id"] or ""),
+            model_label=str(job["model_label"] or ""), prompt=str(job["prompt"] or ""),
+            negative=str(job["negative"] or ""),
+            ref_images=_refs_for_record(asset.get("attributes") or {}),
+            note="从生成历史采用", image_id="ai-" + job_id,
+        )
+    if body.apply == "cover":
+        asset_images.mark_current(str(job["media_id"] or ""), role=body.angle)
+    asset_images.sync_from_asset(asset["id"])
     return {"asset": result["asset"], "version_no": result["version_no"], "applied": body.apply}
