@@ -3,9 +3,15 @@ import {
   Activity, AlertTriangle, Box, Check, ChevronDown, CircleSlash, Cloud, Cpu, FileJson,
   Link2, Monitor, Plus, RefreshCw, Search, ShieldCheck, Trash2, X,
 } from 'lucide-react'
-import { api, apiPaths, type McFacets, type McModel, type McStats, type McWorkflow } from './api'
+import {
+  api, apiPaths, type McCatalog, type McCatalogItem, type McFacets, type McModel, type McStats,
+  type McWorkflow,
+} from './api'
 
 type Notice = { kind: 'ok' | 'err'; text: string }
+
+// 关掉「有新模型」提示时记住清单版本；版本一变（升级带进新清单）提示重新出现。
+const CATALOG_DISMISSED_KEY = '80era.mcCatalogDismissed'
 
 const CATEGORY_LABEL: Record<string, string> = {
   image: '图片', video: '视频', audio: '音频', '3d': '3D', llm: '语言',
@@ -20,6 +26,71 @@ function StatusTag({ status }: { status: string }) {
 
 function Empty({ children }: { children: ReactNode }) {
   return <div className="mc-empty">{children}</div>
+}
+
+const INTEGRATION_LABEL: Record<string, string> = {
+  registry: '需登记', pipeline: '内置工作流', adapter: '本地适配器', planned: '仅候选',
+}
+
+function CatalogHint({ catalog, open, onToggle, onDismiss, onRegister }: {
+  catalog: McCatalog
+  open: boolean
+  onToggle: () => void
+  onDismiss: () => void
+  onRegister: (item: McCatalogItem) => void
+}) {
+  const actionable = catalog.missing.filter((i) => i.integration === 'registry')
+  const planned = catalog.missing.filter((i) => i.integration === 'planned')
+  // 只有「该登记却没登记」才算需要动手；仅候选的只是记录，用中性色，免得天天亮黄条。
+  const warn = actionable.length > 0
+  const title = actionable.length
+    ? `清单里有 ${actionable.length} 个模型，本机还没登记`
+    : planned.length
+      ? `清单里有 ${planned.length} 个候选模型，本机没有工作流也没适配器`
+      : `模型清单 ${catalog.version}：没有新增条目`
+  // 三档配色：需登记=暖色提醒，只有候选=灰白（只是记录，不该看着像好消息），全对上=绿色。
+  const tone = warn ? '' : planned.length ? ' neutral' : ' quiet'
+  return (
+    <div className={`mc-catalog${tone}`}>
+      <div className="mc-catalog-head">
+        {warn ? <AlertTriangle size={13}/> : planned.length ? <Box size={13}/> : <Check size={13}/>}
+        <div className="mc-catalog-title">
+          <b>{title}</b>
+          <small>
+            {catalog.counts.matched} 项已登记 · {catalog.counts.built_in} 项由工作流或本地适配器直接驱动
+            {planned.length ? ` · ${planned.length} 项仅候选` : ''}
+          </small>
+        </div>
+        <div className="mc-catalog-tools">
+          <button className="mc-btn tiny" onClick={onToggle}>{open ? '收起' : '看清单'}</button>
+          <button className="mc-icon" title="关闭提示" onClick={onDismiss}><X size={12}/></button>
+        </div>
+      </div>
+      <p className="mc-catalog-note">{catalog.note}</p>
+      {open && <div className="mc-catalog-body">
+        {[...actionable, ...planned].length === 0
+          ? <Empty>清单里的每一条本机都认得了。新增模型会在工作台升级后出现在这里。</Empty>
+          : (
+            <table className="mc-table">
+              <thead><tr><th>模型</th><th>类别</th><th>清单版本</th><th>显存</th><th>说明</th><th>操作</th></tr></thead>
+              <tbody>{[...actionable, ...planned].map((item) => (
+                <tr key={item.id}>
+                  <td><b>{item.name}</b><small>{item.id}{item.family ? ` · ${item.family}` : ''}</small></td>
+                  <td>{CATEGORY_LABEL[item.category] || item.category}
+                    <small>{[item.direction, INTEGRATION_LABEL[item.integration]].filter(Boolean).join(' · ')}</small></td>
+                  <td>{item.latest || '—'}</td>
+                  <td>{item.vram || '—'}</td>
+                  <td className="mc-catalog-note-cell">{item.note || '—'}</td>
+                  <td>{item.integration === 'registry'
+                    ? <button className="mc-btn tiny" onClick={() => onRegister(item)}>登记</button>
+                    : <span className="mc-muted">未接入</span>}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          )}
+      </div>}
+    </div>
+  )
 }
 
 export default function ModelCenter() {
@@ -37,6 +108,11 @@ export default function ModelCenter() {
   const [selected, setSelected] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [showWorkflow, setShowWorkflow] = useState(false)
+  // 离线清单对比：/catalog 是新增接口，旧后端没有，所以单独取、单独失败，不能拖垮整页。
+  const [catalog, setCatalog] = useState<McCatalog | null>(null)
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  // 关掉的提示按清单版本记：升级带进新清单后版本变了，提示会再出现一次。
+  const [catalogOff, setCatalogOff] = useState(false)
 
   // 新建模型表单
   const [form, setForm] = useState({
@@ -71,7 +147,27 @@ export default function ModelCenter() {
     }
   }
 
-  useEffect(() => { load() }, [])
+  async function loadCatalog() {
+    try {
+      const c = await api<McCatalog>(apiPaths.modelCenter + '/catalog')
+      setCatalog(c)
+      try {
+        setCatalogOff(localStorage.getItem(CATALOG_DISMISSED_KEY) === c.version)
+      } catch { /* 存储不可用时每次都显示，不丢功能。 */ }
+    } catch {
+      // 旧后端没有 /catalog（重建后端前就是这样）。这不是错误，静默跳过。
+      setCatalog(null)
+    }
+  }
+
+  function dismissCatalog() {
+    setCatalogOff(true)
+    if (catalog) {
+      try { localStorage.setItem(CATALOG_DISMISSED_KEY, catalog.version) } catch { /* 同上 */ }
+    }
+  }
+
+  useEffect(() => { load(); loadCatalog() }, [])
 
   const filtered = useMemo(() => models.filter((m) => {
     if (cat && m.category !== cat) return false
@@ -86,6 +182,26 @@ export default function ModelCenter() {
   }), [models, cat, provider, runtime, statusFilter, query])
 
   const active = models.find((m) => m.id === selected) || null
+
+  // 红灯自检：本机 ComfyUI 探不通、或工作流库还空着时给一段人话。
+  // 全绿时不占地方——提示只在真有可能被误读成「坏了」的时候出现。
+  const hint = useMemo(() => {
+    if (!models.length) return ''
+    const unreachable = models.filter(
+      (m) => m.status === 'ERROR' && /不可达|WinError 10061/.test(m.last_test_message || ''),
+    )
+    if (!unreachable.length && stats?.workflows) return ''
+    const bits: string[] = []
+    if (unreachable.length) {
+      bits.push(`有 ${unreachable.length} 个本地模型探测失败（${unreachable.map((m) => m.id).join('、')}）。`
+        + '其中「WinError 10061」就是 8188 端口没人监听，也就是 ComfyUI 没开。')
+    }
+    if (!stats?.workflows) {
+      bits.push('工作流库还是空的：没绑工作流的本地模型，就算 ComfyUI 起来也只能测到「/system_stats 可达」，测不到节点和权重。')
+    }
+    bits.push('这些红绿不影响出片——出片是直接去 ComfyUI 的工作流目录按文件名找文件，不看这一页的状态。')
+    return bits.join(' ')
+  }, [models, stats])
 
   async function createModel() {
     if (!form.id.trim() || !form.name.trim()) { flash('err', '请填写模型 ID 和显示名称'); return }
@@ -183,6 +299,39 @@ export default function ModelCenter() {
       </div>
 
       {notice && <div className={`mc-notice ${notice.kind}`}>{notice.kind === 'ok' ? <Check size={13}/> : <AlertTriangle size={13}/>}<span>{notice.text}</span><button onClick={() => setNotice(null)}><X size={12}/></button></div>}
+
+      {hint && <div className="mc-hint">
+        <AlertTriangle size={13}/>
+        <div>
+          <b>红色多半是 ComfyUI 没启动，不是配置错</b>
+          <p>{hint}</p>
+          <details>
+            <summary>怎么把它变绿</summary>
+            <ol>
+              <li>启动 ComfyUI，浏览器打开 <code>http://127.0.0.1:8188</code> 确认能进。</li>
+              <li>本地模型要先有工作流：关掉工作台窗口 → 双击 <code>80era-开始.cmd</code> → 选 <code>[m] 配模型工作流</code>。</li>
+              <li>回这一页点该行的「连接测试」（闪电图标）。READY 只会由真实探测写入，登记和绑定都不会自己变绿。</li>
+            </ol>
+          </details>
+        </div>
+      </div>}
+
+      {catalog && !catalogOff && <CatalogHint
+        catalog={catalog}
+        open={catalogOpen}
+        onToggle={() => setCatalogOpen(!catalogOpen)}
+        onDismiss={dismissCatalog}
+        onRegister={(item) => {
+          setForm({
+            id: item.id, name: item.name, provider_id: 'comfyui',
+            category: item.category || 'image', modality: item.modality || item.category || 'image',
+            execution_mode: 'local', adapter: 'comfyui',
+            description: item.note || '',
+          })
+          setShowCreate(true)
+          setCatalogOpen(false)
+        }}
+      />}
 
       {showCreate && <div className="mc-panel mc-create">
         <div className="editor-panel-heading"><b><Plus size={13}/> 登记新模型</b><small>仅登记元数据；状态固定为 PENDING，连接测试通过后才可标记就绪。</small></div>

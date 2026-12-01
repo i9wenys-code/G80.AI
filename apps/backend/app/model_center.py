@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 # 与 main.py 共用同一数据目录解析；不 import main，避免循环导入与模块级 init_db 副作用。
+from app import model_catalog
 from app.data_paths import DATA_ROOT, DB_PATH
 WORKFLOW_DIR = DATA_ROOT / "workflows"
 
@@ -105,6 +106,17 @@ def migrate() -> None:
         # 旧种子行的 category 为空时按 modality 回填；状态空则 PENDING（绝不写 READY）
         con.execute("UPDATE model_registry SET category=modality WHERE category IS NULL OR category=''")
         con.execute("UPDATE model_registry SET status='PENDING' WHERE status IS NULL OR status=''")
+        # ALTER TABLE 加的 `category DEFAULT 'image'` 会先把老行写成「图片」，之后按 modality
+        # 回填时它们已经不是空值，于是被跳过：wan22-local / ltx-fast-local / minimax-video-cloud
+        # 这些明明是视频，模型中心却归在「图片」下。这里只改「视频/音频却标成图片」的行。
+        con.execute("UPDATE model_registry SET category=modality "
+                    "WHERE category='image' AND modality IN ('video','audio')")
+        # 名字和实际权重对不上：种子写的是「Wan 2.2 14B Q4」，工作流里跑的是 TI2V-5B fp16。
+        # 只在用户没改过这个默认名时替换，改过就尊重用户的命名。
+        con.execute("UPDATE model_registry SET name=?, description=? "
+                    "WHERE id='wan22-local' AND name='Wan 2.2 14B Q4（本地工作流）'",
+                    ("Wan 2.2 TI2V-5B（本地工作流）",
+                     "Wan 2.2 TI2V-5B fp16 首帧图生视频；工作流见 workflows\\i2v-wan22.workflow.json"))
         # MiniMax H3 本地文生视频：幂等补种（不覆盖用户已有改动）。状态从 PENDING 起步，
         # 只能由 /models/{id}/test 的真实连接测试推进到 READY_LOCAL。
         con.execute(
@@ -261,6 +273,25 @@ class WorkflowUpdate(BaseModel):
 
 
 router = APIRouter(prefix="/api/v1/model-center", tags=["model-center"])
+
+
+# ---------------------------------------------------------------------------
+# 离线清单对比：这一版认得哪些模型，本机登记了哪些
+# ---------------------------------------------------------------------------
+@router.get("/catalog")
+def mc_catalog():
+    """把内置清单和 model_registry 比一次，只读，不写任何状态。
+
+    返回里 `missing` 是「清单里有、库里没有、也没有工作流顶着」的条目；
+    `built_in` 是「清单里有、库里没有、但由 workflows\\ 直接驱动」的条目（不算缺）。
+    这个接口故意不检查网络——清单随版本走，上游发新版这里不会自己变。
+    """
+    with connect() as con:
+        rows = con.execute(
+            "SELECT id, name, category, modality, status, enabled, version, workflow_path "
+            "FROM model_registry ORDER BY id"
+        ).fetchall()
+    return model_catalog.compare([dict(row) for row in rows])
 
 
 # ---------------------------------------------------------------------------

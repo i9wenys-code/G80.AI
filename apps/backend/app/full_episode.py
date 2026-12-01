@@ -328,23 +328,128 @@ def _tts(text: str, instruct: str, run_id: str) -> dict:
     return audio
 
 
+# 文本节点的输入名：SDXL 用 text_g/text_l，Flux 用 t5xxl/clip_l，其余多数是 text；
+# 视频自定义节点（如 MiniMaxH3ImageToVideo）直接把整段提示词放在 prompt 上。
+_TXT_KEYS = ("text", "prompt", "text_g", "t5xxl")
+_TXT_KEYS_ALT = ("text_l", "clip_l")
+_SAMPLER_CLASSES = ("KSampler", "KSamplerAdvanced", "SamplerCustom")
+
+
+def _as_ref(value: Any) -> str | None:
+    """API 格式里的连线是 [节点id, 输出槽]；不是连线（常量、字符串）返回 None。"""
+    if isinstance(value, (list, tuple)) and len(value) == 2 \
+            and isinstance(value[1], int) and isinstance(value[0], (str, int)):
+        return str(value[0])
+    return None
+
+
+def _find_text_node(wf: dict, node_id: str, seen: set | None = None) -> tuple[str, list[str]] | None:
+    """从采样器的一个输入出发，沿连线往上找到第一个「文字写在这里」的节点。
+
+    中间可能串着 ConditioningSetArea / ConditioningCombine / ControlNetApply 之类的
+    处理节点，所以必须递归，不能只看采样器的直接输入。
+    """
+    seen = set() if seen is None else seen
+    if node_id in seen or node_id not in wf:
+        return None
+    seen.add(node_id)
+    inputs = wf[node_id].get("inputs") or {}
+    keys = [k for k in _TXT_KEYS + _TXT_KEYS_ALT if isinstance(inputs.get(k), str)]
+    if keys:
+        return str(node_id), keys
+    for value in inputs.values():
+        ref = _as_ref(value)
+        if ref:
+            hit = _find_text_node(wf, ref, seen)
+            if hit:
+                return hit
+    return None
+
+
+def _sampler_input_sets(wf: dict) -> list[dict]:
+    """返回所有「带提示词入口」的采样器输入集合。
+
+    除了 KSampler / KSamplerAdvanced，还要认得两族：
+      - SamplerCustomAdvanced：正向/负向挂在 guider 上（BasicGuider.conditioning，
+        CFGGuider.positive/negative），不在采样器自己身上；
+      - 直写 prompt 的模型节点（MiniMaxH3ImageToVideo）。
+    """
+    out: list[dict] = []
+    for node in wf.values():
+        cls = node.get("class_type")
+        inputs = node.get("inputs") or {}
+        if cls in _SAMPLER_CLASSES:
+            out.append(inputs)
+        elif cls == "SamplerCustomAdvanced":
+            gid = _as_ref(inputs.get("guider"))
+            out.append((wf[gid].get("inputs") or {}) if gid and gid in wf else {})
+    return out
+
+
+def prompt_entry_points(wf: dict) -> list[str]:
+    """只读：列出工作流里看起来能当提示词入口的节点，用来拼报错（不修改 wf）。"""
+    out: list[str] = []
+    for nid, node in wf.items():
+        inputs = node.get("inputs") or {}
+        keys = [k for k in _TXT_KEYS if isinstance(inputs.get(k), str)]
+        if keys:
+            out.append(f"{node.get('class_type')}#{nid}.{keys[0]}")
+    return out
+
+
+def has_prompt_entry(wf: dict) -> bool:
+    """只读预判：这份工作流的提示词能不能被写进去（与 _inject_prompt 同一套查找规则）。
+
+    用来在「选模型」时就把没有可写入口的工作流标出来，而不是等点下生成才报 400。
+    """
+    for inputs in _sampler_input_sets(wf):
+        for key in ("positive", "conditioning", "negative"):
+            ref = _as_ref(inputs.get(key))
+            if ref and _find_text_node(wf, ref):
+                return True
+    return any(isinstance((n.get("inputs") or {}).get("prompt"), str) for n in wf.values())
+
+
 def _inject_prompt(wf: dict, prompt: str, negative: str, width: int, height: int,
                    seed: int, run_id: str, length: int | None = None) -> dict:
     out = copy.deepcopy(wf)
-    # KSamplerAdvanced 在自定义工作流里很常见；只认 KSampler 会让提示词静默不生效。
-    ksampler = next(
-        (n for n in out.values() if n.get("class_type") in ("KSampler", "KSamplerAdvanced")),
-        None,
-    )
-    if ksampler:
-        for key, text in (("positive", prompt), ("negative", negative)):
-            ref = ksampler["inputs"].get(key)
-            if isinstance(ref, list) and len(ref) == 2 and str(ref[0]) in out:
-                out[str(ref[0])]["inputs"]["text"] = text
-        if "seed" in ksampler["inputs"]:
-            ksampler["inputs"]["seed"] = int(seed)
-        if "noise_seed" in ksampler["inputs"]:
-            ksampler["inputs"]["noise_seed"] = int(seed)
+    # 提示词按「采样器 → 上游文本节点」找，不再只认 KSampler：
+    # 只认 KSampler 会让 SamplerCustomAdvanced + BasicGuider（MiniMax H3 等）这类
+    # 结构完好的工作流一直报「找不到可写提示词的节点」。
+    written: set[str] = set()
+    for inputs in _sampler_input_sets(out):
+        # 正向先写；BasicGuider 只有一根 conditioning，同样按正向处理。
+        for key, text in (("positive", prompt), ("conditioning", prompt), ("negative", negative)):
+            ref = _as_ref(inputs.get(key))
+            if not ref or not (text or "").strip():
+                continue
+            hit = _find_text_node(out, ref)
+            if not hit:
+                continue
+            nid, keys = hit
+            # 正负向接到同一个文本节点的退化画法：只保留正向。先把负面词写进去，
+            # 正向就被覆盖了，出图等于「只按负面词画」——比报错更难查。
+            if key == "negative" and nid in written:
+                continue
+            for k in keys:
+                out[nid]["inputs"][k] = text
+            written.add(nid)
+    # 兜底：没有采样器链路，但有节点自带 prompt 字符串（自定义模型节点）——
+    # 那不是「猜」，prompt 字面就是提示词入口。
+    if not written:
+        for node in out.values():
+            inputs = node.get("inputs") or {}
+            if isinstance(inputs.get("prompt"), str):
+                inputs["prompt"] = prompt
+                break
+    for node in out.values():
+        inputs = node.setdefault("inputs", {})
+        cls = node.get("class_type")
+        if cls in _SAMPLER_CLASSES and "seed" in inputs:
+            inputs["seed"] = int(seed)
+        # H3 这类自定义采样器的种子在 RandomNoise.noise_seed 上。
+        if "noise_seed" in inputs and cls in ("KSamplerAdvanced", "RandomNoise"):
+            inputs["noise_seed"] = int(seed)
     for node in out.values():
         # 视频工作流的尺寸在 WanImageToVideo / Wan22ImageToVideoLatent 这类节点上，
         # 只改 EmptyLatentImage 会让 i2v 一直按工作流里写死的分辨率跑。

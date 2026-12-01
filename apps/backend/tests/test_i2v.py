@@ -423,6 +423,55 @@ def test_inject_prompt_writes_wan_latent_size_and_length():
     assert out["9"]["inputs"]["seed"] == 9
 
 
+def test_inject_prompt_walks_guider_chain():
+    """SamplerCustomAdvanced 的正向挂在 guider 上，不在采样器自己身上。
+
+    只认 KSampler 会让 FLUX 这类工作流在定妆图里报「找不到可写提示词的节点」。
+    """
+    wf = {
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": "old", "clip": ["5", 0]}},
+        "7": {"class_type": "BasicGuider", "inputs": {"model": ["1", 0], "conditioning": ["6", 0]}},
+        "8": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["11", 0], "guider": ["7", 0]}},
+        "11": {"class_type": "RandomNoise", "inputs": {"noise_seed": 1}},
+    }
+    out = full_episode._inject_prompt(wf, "正向PROMPT", "负向NEG", 512, 512, 999, "run")
+    assert out["6"]["inputs"]["text"] == "正向PROMPT"
+    assert out["11"]["inputs"]["noise_seed"] == 999
+
+
+def test_inject_prompt_writes_direct_prompt_node():
+    """MiniMax H3 把整段提示词放在 MiniMaxH3ImageToVideo.prompt 上，没有 KSampler。"""
+    wf = {"6": {"class_type": "MiniMaxH3ImageToVideo", "inputs": {
+        "width": 512, "height": 896, "prompt": "旧提示词"}}}
+    out = full_episode._inject_prompt(wf, "新提示词ABC", "", 512, 896, 1, "run")
+    assert out["6"]["inputs"]["prompt"] == "新提示词ABC"
+
+
+def test_inject_prompt_negative_never_overwrites_positive():
+    """正负向接在同一个文本节点的退化工作流：保留正向，负面词不写进去。
+
+    先写负向会把正向顶掉，出图等于「只按负面词画」，比直接报错更难查。
+    """
+    wf = {
+        "4": {"class_type": "CLIPTextEncodeSDXL", "inputs": {"text_g": "g", "text_l": "l"}},
+        "9": {"class_type": "KSampler", "inputs": {"positive": ["4", 0], "negative": ["4", 0], "seed": 1}},
+    }
+    out = full_episode._inject_prompt(wf, "正向PROMPT", "负向NEG", 512, 512, 1, "run")
+    assert out["4"]["inputs"] == {"text_g": "正向PROMPT", "text_l": "正向PROMPT"}
+
+
+def test_prompt_entry_points_lists_real_text_nodes():
+    """报错要能指名：文本节点存在但没接采样器时，把它列出来。"""
+    wf = {
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": "孤立"}},
+        "8": {"class_type": "ConditioningZeroOut", "inputs": {}},
+        "9": {"class_type": "KSampler", "inputs": {"positive": ["8", 0], "negative": ["8", 0]}},
+    }
+    assert full_episode.prompt_entry_points(wf) == ["CLIPTextEncode#4.text"]
+    out = full_episode._inject_prompt(wf, "正向PROMPT", "", 512, 512, 1, "run")
+    assert out["4"]["inputs"]["text"] == "孤立"  # 没连上就不瞎写
+
+
 
 def test_dry_run_endpoints_allow_slow_object_info():
     """本机 /object_info 约 9MB、5.8~9s；8s 超时会让「真机能跑但预演报缺口」。"""
@@ -846,3 +895,49 @@ def test_h3_i2v_without_workflow_fails_loudly():
         assert "h3_i2v" in str(exc) and "工作流" in str(exc)
     else:
         raise AssertionError("h3_i2v 缺工作流必须抛错，不能静默降级")
+
+
+# --- 工作流格式：模型中心绑定落盘的是 API 格式，执行路径必须两种都吃 -----------------
+
+def test_load_video_workflow_accepts_api_format_without_ui_conversion():
+    """跑过 [m] 配模型工作流之后，workflow_path 指向 API 格式文件，不能再要求 UI 格式。"""
+    folder = Path(tempfile.mkdtemp(prefix="apiwf-"))
+    path = folder / "wan22-local.json"
+    path.write_text(json.dumps(VIDEO_API_WF, ensure_ascii=False), encoding="utf-8")
+    with unittest.mock.patch.object(
+            __import__("app.workflow_convert", fromlist=["load_ui_workflow"]),
+            "load_ui_workflow", side_effect=ValueError("不是 UI 格式工作流：x")):
+        wf = tp._load_video_workflow(path, {})
+    assert wf["1"]["class_type"] == "LoadImage"
+    assert json.dumps(wf, ensure_ascii=False) == json.dumps(VIDEO_API_WF, ensure_ascii=False)
+
+
+def test_load_video_workflow_still_uses_ui_conversion():
+    """ComfyUI 用户工作流（UI 格式）仍走原来的转换，行为不变。"""
+    path = Path(tempfile.mkdtemp(prefix="uiwf-")) / "用户工作流.json"
+    path.write_text('{"nodes": []}', encoding="utf-8")
+    with ExitStack() as stack:
+        stack.enter_context(unittest.mock.patch.object(
+            __import__("app.workflow_convert", fromlist=["load_ui_workflow"]),
+            "load_ui_workflow", side_effect=lambda p: {"nodes": []}))
+        stack.enter_context(unittest.mock.patch.object(
+            __import__("app.workflow_convert", fromlist=["convert_ui_to_api"]),
+            "convert_ui_to_api", side_effect=lambda ui, oi: {"9": {"class_type": "X", "inputs": {}}}))
+        wf = tp._load_video_workflow(path, {})
+    assert wf == {"9": {"class_type": "X", "inputs": {}}}
+
+
+def test_load_video_workflow_rejects_unknown_format_with_path():
+    """两种格式都不是 / 文件读不了：报错要说清是哪个文件，不能抛裸异常。"""
+    folder = Path(tempfile.mkdtemp(prefix="badwf-"))
+    path = folder / "坏工作流.json"
+    path.write_text('{"files": [1, 2, 3]}', encoding="utf-8")
+    with unittest.mock.patch.object(
+            __import__("app.workflow_convert", fromlist=["load_ui_workflow"]),
+            "load_ui_workflow", side_effect=ValueError("不是 UI 格式工作流")):
+        try:
+            tp._load_video_workflow(path, {})
+        except RuntimeError as exc:
+            assert "坏工作流.json" in str(exc) and "API" in str(exc)
+        else:
+            raise AssertionError("未知格式必须报错")
