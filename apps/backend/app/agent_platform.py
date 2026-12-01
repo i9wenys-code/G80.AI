@@ -532,17 +532,20 @@ def recover_run(project_id:str,run_id:str):
 
 @router.get('/{run_id}/handoff')
 def handoff(project_id:str,run_id:str):
-    from app import quick_test
+    from app import quick_test,lipsync_capability
     with connect() as con:
         run=fetch_run(con,project_id,run_id);source=current(con,run,run['revision'])
         accepted=con.execute("SELECT proposal FROM agent_steps WHERE run_id=? AND role='producer' AND status='approved' ORDER BY created_at DESC LIMIT 1",(run_id,)).fetchone()
         if not accepted:raise HTTPException(409,'请先确认制片提案。')
         producer=json.loads(accepted['proposal'])
+    # 不再写死「口型不可用」：按本机文件真实探测，并把每条路线卡在哪一并带出。
+    lipsync=lipsync_capability.summary()
     return {'board_id':run['board_id'],'project_id':project_id,'episode_index':0,'shot_ids':producer['representative_shot_ids'],
         'sample_mode':'representative','source_mode':'ai','reference_policy':'strict',
         'capabilities':quick_test.capabilities(),'strategy':producer['strategy'],
-        'avatar_lipsync_available':False,
-        'notice':'这是已确认的制作计划。请到试生产载入对应分镜与镜头，核对参考图、配音和能力，再明确开始；虚拟人口型适配未配置时不得冒充完成。'}
+        'avatar_lipsync_available':lipsync['available'],'lipsync':lipsync,
+        'notice':'这是已确认的制作计划。请到试生产载入对应分镜与镜头，核对参考图、配音和能力，再明确开始；'
+                 '数字人口型能力来自本机文件探测，能跑不等于口型质量已通过，未人工审片不得冒充完成。'}
 
 class TrialInput(Revision):
     confirmed:bool=False

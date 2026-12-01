@@ -722,8 +722,8 @@ def _inject_first_frame(wf: dict[str, Any], image_name: str) -> dict[str, Any]:
 def _workflow_has_text(wf: dict[str, Any], text: str) -> bool:
     """注入后回读：提示词是否真的落进了某个节点的文本输入。
 
-    只认 KSampler 链的注入是现实：Wan/MiniMax 的自定义节点可能用别的输入名，
-    检测不到就如实报缺口，而不是假装提示词生效了。
+    回读是通用的（任何节点的任何字符串输入），所以它不会替注入逻辑背书：注入没写进去
+    就是 False，如实报缺口，而不是假装提示词生效了。
     """
     needle = (text or "").strip()
     if len(needle) < 4:
@@ -746,12 +746,35 @@ def _video_frame_count(duration_sec: float, fps: int = 16) -> int:
     return 1 + 4 * max(2, int(round((frames - 1) / 4)))
 
 
+def _load_video_workflow(path: Path, object_info: dict[str, Any]) -> dict[str, Any]:
+    """读视频工作流：UI 格式（ComfyUI 用户工作流）或 API 格式（模型中心绑定 / workflows\\）。
+
+    `_video_workflow()` 会优先用 model_registry 里登记的 `workflow_path`，而模型中心
+    绑定时落盘的是 **API 格式**（`_sync_default_path` 直接写 api_format）。只认 UI 格式
+    的话，一跑过 `[m] 配模型工作流`，图生视频就会报「不是 UI 格式工作流」——绑定反而
+    把能用的工作流顶掉了。这里两种格式都吃，下游注入逻辑不变。
+    """
+    from app.workflow_convert import load_ui_workflow, convert_ui_to_api
+    try:
+        return convert_ui_to_api(load_ui_workflow(path), object_info)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # 不是 UI 格式（或文件读不了）：按 API 格式再试一次，失败时给明确原因
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"视频工作流读不出来：{path}（{str(exc)[:120]}）") from None
+    if isinstance(data, dict) and any(
+            isinstance(node, dict) and node.get("class_type") for node in data.values()):
+        return data
+    raise RuntimeError(f"视频工作流既不是 UI 格式也不是 API 格式：{path}")
+
+
 def _run_video_workflow(path: Path, object_info: dict[str, Any], prompt: str, negative: str,
                         run_id: str, output_root: Path, width: int, height: int,
                         first_frame: Path | None = None, duration_sec: float = 5.0) -> dict[str, Any]:
     """提交视频工作流；给了首帧就走图生视频，没给就是文生视频，结果里如实写明。"""
-    from app.workflow_convert import load_ui_workflow, convert_ui_to_api, validate_api_workflow
-    wf = convert_ui_to_api(load_ui_workflow(path), object_info)
+    from app.workflow_convert import validate_api_workflow
+    wf = _load_video_workflow(path, object_info)
     problems = validate_api_workflow(wf)
     if problems:
         raise RuntimeError("视频工作流校验失败：" + "; ".join(problems[:3]))
@@ -759,9 +782,11 @@ def _run_video_workflow(path: Path, object_info: dict[str, Any], prompt: str, ne
     wf = full_episode._inject_prompt(wf, prompt, negative, _snap(width, 32, 256),
                                      _snap(height, 32, 256), 3000, run_id, length=length)
     if not _workflow_has_text(wf, prompt):
+        hints = full_episode.prompt_entry_points(wf)
         raise RuntimeError(
-            "视频工作流没有可写入提示词的节点（当前只识别 KSampler 的 positive/negative 链），"
-            "提示词不会生效；请先在 ComfyUI 里确认工作流的提示词入口")
+            "视频工作流没有可写入提示词的节点"
+            + ("（找到 " + "、".join(hints[:4]) + "，但没连到采样器）" if hints else "（整份工作流没有文本输入）")
+            + "，提示词不会生效；请先在 ComfyUI 里确认工作流的提示词入口")
     image_name = None
     if first_frame is not None:
         image_name = _comfy_upload_image(Path(first_frame), f"{run_id}-first-frame.png")
@@ -792,8 +817,8 @@ def _run_h3_t2v_workflow(path: Path, object_info: dict[str, Any], prompt: str,
       - 无 LoadImage / first_frame：提交前自检，防止拿固定图冒充文生视频；
       - 产物视频自带 AAC 音频，由 CreateVideo 的 audio 连线产生。
     """
-    from app.workflow_convert import load_ui_workflow, convert_ui_to_api, validate_api_workflow
-    wf = convert_ui_to_api(load_ui_workflow(path), object_info)
+    from app.workflow_convert import validate_api_workflow
+    wf = _load_video_workflow(path, object_info)
     problems = validate_api_workflow(wf)
     if problems:
         raise RuntimeError("H3 文生视频工作流校验失败：" + "; ".join(problems[:3]))
@@ -847,8 +872,8 @@ def _run_h3_i2v_workflow(path: Path, object_info: dict[str, Any], prompt: str,
         i2v-h3.workflow.json 这根线是断的，必须在提交前补上并回读确认，
         否则 H3 会忽略首帧、退化成“拿固定图冒充图生视频”。
     """
-    from app.workflow_convert import load_ui_workflow, convert_ui_to_api, validate_api_workflow
-    wf = convert_ui_to_api(load_ui_workflow(path), object_info)
+    from app.workflow_convert import validate_api_workflow
+    wf = _load_video_workflow(path, object_info)
     problems = validate_api_workflow(wf)
     if problems:
         raise RuntimeError("H3 图生视频工作流校验失败：" + "; ".join(problems[:3]))
