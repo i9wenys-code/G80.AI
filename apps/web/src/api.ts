@@ -437,7 +437,7 @@ export type BatchCreateResult = {
 // ---------------------------------------------------------------- 图片档案（A7）
 /**
  * 每张图一条档案：模型、提示词、参考图、版本、审核状态、是否正式资产。
- * 与 VisualAsset 的区别是粒度——资产是「林知夏是谁」，这里是「这一版定妆图」。
+ * 与 VisualAsset 的区别是粒度——资产是「温以宁是谁」，这里是「这一版定妆图」。
  */
 export type AssetImageType =
   | 'character' | 'scene' | 'prop' | 'wardrobe' | 'style'

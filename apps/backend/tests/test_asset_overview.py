@@ -30,7 +30,7 @@ def _project() -> str:
     return r.json()["id"]
 
 
-def _asset(pid: str, name: str = "林知夏", **over) -> dict:
+def _asset(pid: str, name: str = "温以宁", **over) -> dict:
     body = {"name": name, "asset_type": "character", "scope": "project", "project_id": pid,
             "code": "CH001", "summary": "", "attributes": {}}
     body.update(over)
@@ -193,10 +193,10 @@ class TestCandidates:
             con.execute("INSERT INTO project_file_episodes(id,project_id,episode_no,title,plot,script,updated_at)"
                         " VALUES(?,?,?,?,?,?,?)",
                         ("ep-" + uuid.uuid4().hex[:6], pid, 1, "第 1 集", "",
-                         "林知夏：我回来了。\n1 内 旧书店 日\n她推门进来。", "2026-01-01T00:00:00"))
+                         "温以宁：我回来了。\n1 内 旧书店 日\n她推门进来。", "2026-01-01T00:00:00"))
         data = _overview(pid)
         candidates = [x for x in data["missing"] if x["kind"] == "candidate"]
-        assert any(x["name"] == "林知夏" for x in candidates)
+        assert any(x["name"] == "温以宁" for x in candidates)
         # 候选只进提示列表，不计入缺图数
         assert data["totals"]["missing"] == 0
         assert not [x for x in data["missing"] if x["kind"] == "asset"]

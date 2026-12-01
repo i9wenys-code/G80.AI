@@ -42,7 +42,7 @@ def _upload(name: str = "ref.png") -> str:
 
 def _asset(project_id: str, **extra) -> dict:
     r = client.post("/api/v1/visual-assets", json={
-        "name": "林知夏", "asset_type": "character", "scope": "project",
+        "name": "温以宁", "asset_type": "character", "scope": "project",
         "project_id": project_id, "summary": "女主", **extra})
     assert r.status_code == 200, r.text
     return r.json()["asset"]
@@ -186,7 +186,7 @@ class TestBindingView:
         """音色 / 配乐绑定到镜头只是备注：就算有人给它传了图，也不能进参考图注入。"""
         project = _project()
         cover = _upload("voice.png")
-        asset = _asset(project["id"], asset_type="audio", name="林知夏·音色",
+        asset = _asset(project["id"], asset_type="audio", name="温以宁·音色",
                        cover_url=cover, attributes={"ref_images": [{"url": cover, "angle": "正面"}]})
         _bind(project["id"], asset["id"])
         item = _resolved(project["id"])["bindings"][0]
@@ -272,7 +272,7 @@ class TestI2IDryRunMultiple:
         run_dir = Path(tempfile.mkdtemp(prefix="dry-"))
         refs = [self._png(run_dir, f"r{i}.png") for i in range(3)]
         with unittest.mock.patch.object(quick_test, "COMFY_WF_DIR", self._wf_dir()):
-            record = tp._i2i_dry_run(refs, "药鼎前的林知夏", "bad", run_dir, "SHOT01",
+            record = tp._i2i_dry_run(refs, "药鼎前的温以宁", "bad", run_dir, "SHOT01",
                                      object_info={"anything": {}})
         assert record["ready"] is True, record["blockers"]
         assert len(record["reference_files"]) == 3

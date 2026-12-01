@@ -113,10 +113,10 @@ const FIELDS: Record<VisualAssetType, FieldDef[]> = {
     { key: 'size', label: '尺寸', placeholder: '例如：A5 大小，可单手握住' },
     { key: 'marks', label: '文字 / 图案 / 编号', placeholder: '需要保持一致的文字与标记（含错字风险提示）', wide: true, rows: 2 },
     { key: 'states', label: '状态版本', placeholder: '例如：SEALED_ENVELOPE / OPENED_LETTER / AGED_10Y', wide: true },
-    { key: 'owner', label: '归属角色 / 场景', placeholder: '例如：林知夏的旧铁盒' },
+    { key: 'owner', label: '归属角色 / 场景', placeholder: '例如：温以宁的旧铁盒' },
   ],
   wardrobe: [
-    { key: 'owner', label: '所属角色', placeholder: '例如：林知夏（成年版）' },
+    { key: 'owner', label: '所属角色', placeholder: '例如：温以宁（成年版）' },
     { key: 'code', label: '造型编号', placeholder: '例如：WARDROBE_001' },
     { key: 'usage', label: '适用场次', placeholder: '例如：公司日常 / 重要会议 / 居家' },
     { key: 'pieces', label: '单品组合', placeholder: '上衣、下装、鞋、配饰、发型、妆容', wide: true, rows: 2 },
@@ -130,7 +130,7 @@ const FIELDS: Record<VisualAssetType, FieldDef[]> = {
   ],
   // 音频没有定妆图：字段全部是文字设定，出片时按设定去挑音色 / 找配乐，不靠图像参考。
   audio: [
-    { key: 'voice_owner', label: '归属角色 / 用途', placeholder: '例如：林知夏（成年版）／ 全剧主题配乐' },
+    { key: 'voice_owner', label: '归属角色 / 用途', placeholder: '例如：温以宁（成年版）／ 全剧主题配乐' },
     { key: 'voice_timbre', label: '音色特征', placeholder: '例如：偏低女中音，语速偏快，收尾轻' },
     { key: 'tempo', label: '语速 / 节奏', placeholder: '例如：每秒 4–5 字；配乐 72 BPM' },
     { key: 'emotion', label: '情绪范围', placeholder: '例如：克制 → 崩溃；配乐 温柔 → 压抑' },
@@ -687,7 +687,7 @@ export default function VisualAssetLibrary() {
 
     {creating && <div className="modal-backdrop"><div className="modal">
       <div className="modal-head"><div><h3>新建{activeType.short}资产</h3><p>{type === 'audio' ? '先建立档案，音色 / 配乐的文字设定保存后再补充。' : '先建立档案，定妆图与参考图保存后再补充。'}</p></div><button className="icon-button" onClick={() => setCreating(false)}><X size={18}/></button></div>
-      <label>资产名称<input className="form-input" value={newName} onChange={e => setNewName(e.target.value)} placeholder={type === 'character' ? '例如：林知夏' : type === 'scene' ? '例如：高三（2）班教室' : type === 'audio' ? '例如：林知夏·音色 / 重逢主题' : '例如：旧铁盒'} autoFocus/></label>
+      <label>资产名称<input className="form-input" value={newName} onChange={e => setNewName(e.target.value)} placeholder={type === 'character' ? '例如：温以宁' : type === 'scene' ? '例如：高三（2）班教室' : type === 'audio' ? '例如：温以宁·音色 / 重逢主题' : '例如：旧铁盒'} autoFocus/></label>
       <label>资产范围<select className="form-input" value={newScope} onChange={e => setNewScope(e.target.value as VisualAssetScope)}>
         <option value="project" disabled={!projectId}>当前项目{currentProject ? `：${currentProject.name}` : '（未选择）'}</option>
         <option value="global">全局资产库（可跨项目复用）</option>

@@ -23,23 +23,23 @@ SCRIPT = """本集目标：三秒内建立重逢冲突。
 
 （特写）会议室门牌，年度品牌项目启动会。
 
-林知夏：不好意思，路上临时改了方案，我来晚了。
+温以宁：不好意思，路上临时改了方案，我来晚了。
 
-顾言川抬头，林知夏下意识想移开目光。
+傅景行抬头，温以宁下意识想移开目光。
 
-林知夏：（怔住，几乎听不见）……顾言川？
+温以宁：（怔住，几乎听不见）……傅景行？
 
-顾言川：林知夏。
+傅景行：温以宁。
 
-许念坐在顾言川斜对面，指尖微微收紧。
+苏黎坐在傅景行斜对面，指尖微微收紧。
 
 1-3 日 内 公司走廊
 
-顾言川从文件夹里抽出一张旧照片。
+傅景行从文件夹里抽出一张旧照片。
 
-顾言川：那这张照片，也只是同事之间的纪念？
+傅景行：那这张照片，也只是同事之间的纪念？
 
-林知夏打开投屏，手指却无意识地捏紧翻页笔。
+温以宁打开投屏，手指却无意识地捏紧翻页笔。
 """
 
 
@@ -78,10 +78,10 @@ def test_extracts_characters_scenes_and_props_with_evidence(project):
     data = candidates(project)
     names = by_name(data)
 
-    assert {'林知夏', '顾言川'} <= set(names), '开口说话的角色要进候选'
-    assert names['林知夏']['kind'] == 'character' and names['林知夏']['mentions'] >= 3
-    assert names['林知夏']['importance'] == '主角'
-    assert '林知夏：' in names['林知夏']['evidence'], '证据要指回正文原句'
+    assert {'温以宁', '傅景行'} <= set(names), '开口说话的角色要进候选'
+    assert names['温以宁']['kind'] == 'character' and names['温以宁']['mentions'] >= 3
+    assert names['温以宁']['importance'] == '主角'
+    assert '温以宁：' in names['温以宁']['evidence'], '证据要指回正文原句'
     # 剧本标签不是人物：场次头、目标、主要场景这些都不能变成角色。
     for label in ('本集目标', '主要场景', '注'):
         assert label not in {n for n, i in names.items() if i['kind'] == 'character'}
@@ -102,18 +102,18 @@ def test_extracts_characters_scenes_and_props_with_evidence(project):
 
 def test_first_appearance_sets_mentions_and_counts_every_episode(project):
     write_episode(project, 1, SCRIPT)
-    write_episode(project, 2, '顾言川：第二集开场。\n\n1-1 夜 外 公司楼下\n顾言川拿着手机。')
+    write_episode(project, 2, '傅景行：第二集开场。\n\n1-1 夜 外 公司楼下\n傅景行拿着手机。')
     data = candidates(project)
-    gu = by_name(data)['顾言川']
-    assert gu['episodes'] == [1, 2]
-    assert gu['mentions'] >= 4
+    fu = by_name(data)['傅景行']
+    assert fu['episodes'] == [1, 2]
+    assert fu['mentions'] >= 4
     assert '公司楼下' in by_name(data, 'scene')
 
 
 def test_repeated_scene_head_does_not_repeat_the_time_label(project):
     """同一场景出现两次（都是「日 内」）时详情只写一次；换了「夜 外」才追加。"""
-    write_episode(project, 1, '1-1 日 内 公司会议室\n林知夏：早。\n\n1-4 日 内 公司会议室\n林知夏：还是这里。')
-    write_episode(project, 2, '1-1 夜 外 公司会议室\n林知夏：下班了。')
+    write_episode(project, 1, '1-1 日 内 公司会议室\n温以宁：早。\n\n1-4 日 内 公司会议室\n温以宁：还是这里。')
+    write_episode(project, 2, '1-1 夜 外 公司会议室\n温以宁：下班了。')
     room = by_name(candidates(project), 'scene')['公司会议室']
     assert room['mentions'] == 3
     assert room['detail'] == '日 内 · 夜 外', room['detail']
@@ -122,38 +122,38 @@ def test_repeated_scene_head_does_not_repeat_the_time_label(project):
 def test_silent_character_is_found_through_existing_asset_names(project):
     """只在动作行里出现、从不开口的角色，靠「项目里已有的资产名」去正文里对，不靠猜。"""
     write_episode(project)
-    make_asset(project, '许念')
+    make_asset(project, '苏黎')
     data = candidates(project)
-    xu = by_name(data)['许念']
-    assert xu['kind'] == 'character' and xu['mentions'] == 1 and xu['episodes'] == [1]
-    assert xu['source'] == '项目已有资产名称' and xu['existing']['id']
+    su = by_name(data)['苏黎']
+    assert su['kind'] == 'character' and su['mentions'] == 1 and su['episodes'] == [1]
+    assert su['source'] == '项目已有资产名称' and su['existing']['id']
 
 
 def test_existing_assets_are_matched_not_duplicated(project):
     write_episode(project)
-    make_asset(project, '林知夏')
+    make_asset(project, '温以宁')
     data = candidates(project)
-    lin = by_name(data)['林知夏']
-    assert lin['existing'] and lin['existing']['status'] == 'draft'
+    wen = by_name(data)['温以宁']
+    assert wen['existing'] and wen['existing']['status'] == 'draft'
     assert data['counts']['matched'] == 1
     assert any('已经有同名资产' in note for note in data['notes'])
 
 
 def test_create_assets_uses_project_codes_and_skips_duplicates(project):
     write_episode(project)
-    make_asset(project, '林知夏')
+    make_asset(project, '温以宁')
     r = client.post(base(project) + '/asset-candidates/create', json={'items': [
-        {'kind': 'character', 'name': '林知夏'},
-        {'kind': 'character', 'name': '顾言川'},
+        {'kind': 'character', 'name': '温以宁'},
+        {'kind': 'character', 'name': '傅景行'},
         {'kind': 'scene', 'name': '公司走廊'},
     ]})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert [c['name'] for c in body['created']] == ['顾言川', '公司走廊']
+    assert [c['name'] for c in body['created']] == ['傅景行', '公司走廊']
     assert [c['reason'] for c in body['skipped']] == ['项目里已有同名资产']
     codes = {c['name']: c['code'] for c in body['created']}
-    assert codes['顾言川'].startswith('CH') and codes['公司走廊'].startswith('SC'), '编号沿用项目资产编号规则'
-    assert codes['顾言川'] != codes['公司走廊'], '编号不能撞'
+    assert codes['傅景行'].startswith('CH') and codes['公司走廊'].startswith('SC'), '编号沿用项目资产编号规则'
+    assert codes['傅景行'] != codes['公司走廊'], '编号不能撞'
 
     detail = client.get(f"/api/v1/visual-assets/{body['created'][0]['id']}").json()
     assert detail['asset']['status'] == 'draft' and detail['asset']['version_no'] == 1
@@ -163,7 +163,7 @@ def test_create_assets_uses_project_codes_and_skips_duplicates(project):
         assert con.execute('SELECT COUNT(*) FROM visual_asset_refs WHERE project_id=?', (project,)).fetchone()[0] >= 3
 
     # 再点一次不会堆副本。
-    again = client.post(base(project) + '/asset-candidates/create', json={'items': [{'kind': 'character', 'name': '顾言川'}]})
+    again = client.post(base(project) + '/asset-candidates/create', json={'items': [{'kind': 'character', 'name': '傅景行'}]})
     assert again.json()['created'] == [] and again.json()['skipped']
 
 
@@ -182,7 +182,7 @@ def test_candidates_are_scoped_to_the_project(project):
 
 def test_style_and_audio_candidates_carry_five_tags_and_a_route(project):
     """第 04 步按流程图抽风格与音频，每条带重要级/复杂度/一致性/隐私/批量，并算出本地或云端。"""
-    write_episode(project, 1, SCRIPT + '\n1-2 日 内 公司会议室\n林知夏：接着说方案。\n\n'
+    write_episode(project, 1, SCRIPT + '\n1-2 日 内 公司会议室\n温以宁：接着说方案。\n\n'
                                        '风格：冷色调，浅景深，手持跟拍。\n配乐：钢琴单音主题，重逢时进入。\n')
     data = candidates(project)
     names = by_name(data)
@@ -193,11 +193,11 @@ def test_style_and_audio_candidates_carry_five_tags_and_a_route(project):
     assert all(keys <= set(item) for item in data['items']), '每条候选都要带齐五类标签与分流建议'
 
     # 主要角色与主场景走云端；只出现一次的道具与次要场景走本地。
-    assert names['林知夏']['route'] == 'cloud' and names['林知夏']['importance'] == '主角'
+    assert names['温以宁']['route'] == 'cloud' and names['温以宁']['importance'] == '主角'
     assert names['公司会议室']['route'] == 'cloud'
     assert names['翻页笔']['route'] == 'local' and names['翻页笔']['batch'] == '批量'
-    assert names['林知夏·音色']['kind'] == 'audio' and names['林知夏·音色']['route'] == 'cloud'
-    assert names['林知夏·音色']['source'].startswith('由主要角色推导')
+    assert names['温以宁·音色']['kind'] == 'audio' and names['温以宁·音色']['route'] == 'cloud'
+    assert names['温以宁·音色']['source'].startswith('由主要角色推导')
 
     assert data['counts']['style'] >= 1 and data['counts']['audio'] >= 2
     assert data['routes']['local'] + data['routes']['cloud'] == data['counts']['total']
@@ -205,17 +205,17 @@ def test_style_and_audio_candidates_carry_five_tags_and_a_route(project):
 
 
 def test_privacy_terms_force_characters_to_local(project):
-    write_episode(project, 1, '林知夏：这是他的身份证和病历。\n顾言川：别给别人看。\n')
+    write_episode(project, 1, '温以宁：这是他的身份证和病历。\n傅景行：别给别人看。\n')
     data = candidates(project)
-    lin = by_name(data)['林知夏']
-    assert lin['privacy'] is True and lin['route'] == 'local'
-    assert lin['route_reason'].startswith('Q1')
+    wen = by_name(data)['温以宁']
+    assert wen['privacy'] is True and wen['route'] == 'local'
+    assert wen['route_reason'].startswith('Q1')
     assert any(p['term'] == '身份证' for p in data['privacy'])
 
 
 def test_sound_design_cues_are_notes_not_assets(project):
     """「（声音设计）环境声抽离」是现场提示，不该被建成音频资产。"""
-    write_episode(project, 1, '1-1 夜 内 公司走廊\n（声音设计）环境声短暂抽离，只留下空调低鸣。\n林知夏：好。\n')
+    write_episode(project, 1, '1-1 夜 内 公司走廊\n（声音设计）环境声短暂抽离，只留下空调低鸣。\n温以宁：好。\n')
     data = candidates(project)
     assert not any(i['kind'] == 'audio' for i in data['items'])
     assert data['audio_notes'] and data['audio_notes'][0]['text'].startswith('环境声短暂抽离')
@@ -225,12 +225,12 @@ def test_sound_design_cues_are_notes_not_assets(project):
 def test_audio_asset_gets_au_code_and_has_no_portrait(project):
     write_episode(project)
     r = client.post(base(project) + '/asset-candidates/create', json={'items': [
-        {'kind': 'audio', 'name': '林知夏·音色'},
+        {'kind': 'audio', 'name': '温以宁·音色'},
         {'kind': 'style', 'name': '冷色调'},
     ]})
     assert r.status_code == 200, r.text
     codes = {c['name']: c['code'] for c in r.json()['created']}
-    assert codes['林知夏·音色'].startswith('AU') and codes['冷色调'].startswith('ST'), codes
+    assert codes['温以宁·音色'].startswith('AU') and codes['冷色调'].startswith('ST'), codes
     audio_id = next(c['id'] for c in r.json()['created'] if c['kind'] == 'audio')
     assert client.get(f'/api/v1/asset-portraits/{audio_id}/prompt').status_code == 400
     detail = client.get(f'/api/v1/visual-assets/{audio_id}').json()
@@ -241,7 +241,7 @@ def test_route_hint_is_kept_on_the_card_but_does_not_pick_the_model(project):
     """分流建议存进 attributes 供 05 提示；不是配置，生成仍由人在面板里选。"""
     write_episode(project)
     r = client.post(base(project) + '/asset-candidates/create', json={'items': [
-        {'kind': 'character', 'name': '顾言川', 'route': 'cloud', 'reason': '主角，出场 5 次以上，云端画质更稳'},
+        {'kind': 'character', 'name': '傅景行', 'route': 'cloud', 'reason': '主角，出场 5 次以上，云端画质更稳'},
     ]})
     assert r.status_code == 200, r.text
     asset_id = r.json()['created'][0]['id']

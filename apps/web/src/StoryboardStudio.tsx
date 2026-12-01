@@ -365,7 +365,7 @@ function StoryboardProject(){
     if(!board||!projectId||bindBusy)return
     const locked=libraryAssets.filter(a=>a.status==='locked'&&a.name.trim())
     if(!locked.length){setMessageTone('warn');setMessage('当前没有已锁定资产，自动绑定只认已锁定资产。请先在资产中心锁定，或手动绑定。');return}
-    // 名字越长越先匹配，避免「许念」这种短名抢先吃掉「许念的助理」
+    // 名字越长越先匹配，避免「苏黎」这种短名抢先吃掉「苏黎的助理」
     const ordered=[...locked].sort((a,b)=>b.name.length-a.name.length)
     const have=new Set(bindings.filter(b=>b.shot_uid).map(b=>`${b.shot_uid}:${b.asset_id}`))
     const episodeTitle=board.episodes[active]?.title||''

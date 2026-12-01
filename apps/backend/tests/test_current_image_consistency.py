@@ -29,7 +29,7 @@ def _project() -> str:
 
 
 def _asset(pid: str, **over) -> dict:
-    body = {"name": "林知夏", "asset_type": "character", "scope": "project",
+    body = {"name": "温以宁", "asset_type": "character", "scope": "project",
             "project_id": pid, "code": "CH001", "summary": "女主", "attributes": {}}
     body.update(over)
     r = client.post("/api/v1/visual-assets", json=body)

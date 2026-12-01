@@ -254,7 +254,7 @@ class TestProjectVisualIntegrity:
 
     def test_project_assets_block_plain_delete(self):
         p = _create_project("有资产-" + uuid.uuid4().hex[:6])
-        _create_visual_asset(p, "林知夏")
+        _create_visual_asset(p, "温以宁")
         refs = client.get(f"/api/v1/projects/{p['id']}/references").json()
         assert any(x["table"] == "visual_assets" for x in refs["id_references"])
         assert refs["deletable_without_force"] is False
@@ -284,7 +284,7 @@ class TestProjectVisualIntegrity:
     def test_merge_moves_assets_and_bindings(self):
         target = _create_project("合并目标-" + uuid.uuid4().hex[:6])
         source = _create_project("合并来源-" + uuid.uuid4().hex[:6])
-        kept = _create_visual_asset(source, "顾言川")
+        kept = _create_visual_asset(source, "傅景行")
         shared = _create_visual_asset(target, "旧教室")
         # 来源项目也引用同一资产，用于验证 refs 主键冲突被正确合并
         client.post(f"/api/v1/visual-assets/{shared['id']}/references", json={"project_id": source["id"]})

@@ -333,7 +333,7 @@ def candidates(con: Any, pid: str) -> dict[str, Any]:
         total = sum(len(re.findall(re.escape(name), ep["script"] or "")) for ep in episodes)
         characters[name]["mentions"] = max(total, characters[name]["mentions"])
 
-    # 只在动作行里被写到、从不开口的角色（比如「许念坐在斜对面」）光看说话人找不到。
+    # 只在动作行里被写到、从不开口的角色（比如「苏黎坐在斜对面」）光看说话人找不到。
     # 这里只拿「项目里已经有的资产名」和「AI 分析给过的人名」去正文里对，不从正文瞎猜名字：
     # 认得出来的是自己已经确认过的名字，认得出来的次数也都能指回原句。
     buckets = {"character": characters, "scene": scenes, "prop": props, "audio": audios}

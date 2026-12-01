@@ -45,7 +45,7 @@ def main() -> int:
     project = call("POST", "/api/v1/projects", {"name": "第57阶段冻结冒烟" + uuid.uuid4().hex[:4]})
     cover = upload_png()
     asset = call("POST", "/api/v1/visual-assets", {
-        "name": "林知夏", "asset_type": "character", "scope": "project",
+        "name": "温以宁", "asset_type": "character", "scope": "project",
         "project_id": project["id"], "summary": "旧书店老板", "cover_url": cover,
     })["asset"]
     shots = [{

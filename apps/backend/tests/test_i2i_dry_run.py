@@ -79,7 +79,7 @@ def test_dry_run_injects_and_saves_api_workflow():
     run_dir = Path(tempfile.mkdtemp(prefix="dry-"))
     ref = _png_file(run_dir)
     with unittest.mock.patch.object(quick_test, "COMFY_WF_DIR", folder):
-        record = tp._i2i_dry_run(ref, "药鼎前的林知夏", "bad", run_dir, "SHOT02",
+        record = tp._i2i_dry_run(ref, "药鼎前的温以宁", "bad", run_dir, "SHOT02",
                                  object_info={"anything": {}}, width=768, height=1280)
     assert record["ready"] is True, record["blockers"]
     assert record["static"]["format"] == "api"
@@ -137,7 +137,7 @@ def _cover() -> str:
 
 def _asset(project_id: str, cover: str) -> dict:
     r = client.post("/api/v1/visual-assets", json={
-        "name": "林知夏", "asset_type": "character", "scope": "project",
+        "name": "温以宁", "asset_type": "character", "scope": "project",
         "project_id": project_id, "summary": "女主", "cover_url": cover})
     assert r.status_code == 200, r.text
     return r.json()["asset"]
@@ -293,12 +293,12 @@ def test_dry_run_converts_real_ui_workflow_with_object_info():
     folder = _wf_dir(ui)
     run_dir = Path(tempfile.mkdtemp(prefix="dry-"))
     with unittest.mock.patch.object(quick_test, "COMFY_WF_DIR", folder):
-        record = tp._i2i_dry_run(_png_file(run_dir), "药鼎前的林知夏", "bad", run_dir,
+        record = tp._i2i_dry_run(_png_file(run_dir), "药鼎前的温以宁", "bad", run_dir,
                                  "SHOT05", object_info=object_info)
     assert record["ready"] is True, record["blockers"]
     assert record["static"]["format"] == "ui"
     wf = json.loads(Path(record["api_saved"]).read_text(encoding="utf-8"))
     assert wf["1"]["inputs"]["image"] == "SHOT05-reference-0.png"
     assert wf["5"]["inputs"]["denoise"] == 0.65
-    assert wf["2"]["inputs"]["text"] == "药鼎前的林知夏"    # 提示词也真实注入
+    assert wf["2"]["inputs"]["text"] == "药鼎前的温以宁"    # 提示词也真实注入
     assert wf["3"]["inputs"]["text"] == "bad"

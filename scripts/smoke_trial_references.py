@@ -36,7 +36,7 @@ def main() -> int:
     assert upload.status_code == 200, upload.text
     cover = upload.json()["url"]
     asset = client.post("/api/v1/visual-assets", json={
-        "name": "林知夏", "asset_type": "character", "scope": "project",
+        "name": "温以宁", "asset_type": "character", "scope": "project",
         "project_id": project["id"], "summary": "旧书店老板", "cover_url": cover,
     }).json()["asset"]
 

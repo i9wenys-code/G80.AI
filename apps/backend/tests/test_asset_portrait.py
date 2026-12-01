@@ -30,7 +30,7 @@ def _project() -> str:
 
 def _asset(pid: str, **over) -> str:
     body = {
-        "name": "林知夏", "asset_type": "character", "scope": "project", "project_id": pid,
+        "name": "温以宁", "asset_type": "character", "scope": "project", "project_id": pid,
         "code": "CH001",
         "summary": "女主，图书编辑",
         "attributes": {
@@ -143,7 +143,7 @@ class TestPrompt:
         data = client.get(f"/api/v1/asset-portraits/{aid}/prompt?angle=three_quarter").json()
         text = data["prompt"]
         assert text.startswith("角色定妆照")
-        assert "主体：林知夏（CH001）" in text
+        assert "主体：温以宁（CH001）" in text
         assert "不可变视觉特征：鹅蛋脸，锁骨发，左眼下一颗小痣" in text
         assert "45° 侧半身定妆照" in text
         # 字段顺序固定：身份在外观之前，换模型也按同一份描述比。
@@ -188,7 +188,7 @@ class TestLocalGenerate:
         history = client.get(f"/api/v1/asset-portraits/{aid}/history").json()["items"]
         assert len(history) == 1
         assert history[0]["id"] == job["id"]
-        assert "林知夏" in history[0]["prompt"]
+        assert "温以宁" in history[0]["prompt"]
 
     def test_missing_workflow_reports_the_path(self, monkeypatch):
         folder = _empty_wf_dir(monkeypatch)
@@ -344,7 +344,7 @@ class TestCloud:
         assert job["model_label"] == "gpt-image-1"
         # 9:16 项目默认用 1024x1536，云端尺寸跟着项目画幅走，不写死方形。
         assert seen["size"] == "1024x1536"
-        assert "林知夏" in seen["prompt"]
+        assert "温以宁" in seen["prompt"]
 
     def test_minimax_is_refused_with_reason(self, monkeypatch):
         monkeypatch.setattr(workstation_bridge, "_secret", lambda provider: "sk-test")
@@ -359,7 +359,7 @@ class TestCloud:
 def test_history_is_scoped_to_the_asset(monkeypatch):
     monkeypatch.setattr(asset_portrait, "_local_generate", lambda *a, **k: PNG)
     pid = _project()
-    first, second = _asset(pid), _asset(pid, name="顾言川", code="CH002")
+    first, second = _asset(pid), _asset(pid, name="傅景行", code="CH002")
     client.post(f"/api/v1/asset-portraits/{first}/generate",
                 json={"mode": "local", "model_id": "local:x.json", "angle": "front"})
     assert client.get(f"/api/v1/asset-portraits/{second}/history").json()["items"] == []

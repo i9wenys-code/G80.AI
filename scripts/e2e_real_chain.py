@@ -94,7 +94,7 @@ def main() -> int:
                           files={"file": ("character_sheet.png", sheet.read_bytes(), "image/png")},
                           data={"purpose": "visual_asset"}).json()["url"]
     asset = requests.post(f"{BASE}/api/v1/visual-assets", json={
-        "name": "林知夏", "asset_type": "character", "scope": "project",
+        "name": "温以宁", "asset_type": "character", "scope": "project",
         "project_id": pid, "summary": "女主定妆", "cover_url": cover}).json()["asset"]
 
     shots = [{"id": f"sh-real{stamp % 100000}{i}", "scene": "药庐",

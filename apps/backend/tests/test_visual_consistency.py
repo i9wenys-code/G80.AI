@@ -30,7 +30,7 @@ def _project() -> dict:
 
 def _asset(project_id: str, **extra) -> dict:
     r = client.post("/api/v1/visual-assets", json={
-        "name": "林知夏", "asset_type": "character", "scope": "project",
+        "name": "温以宁", "asset_type": "character", "scope": "project",
         "project_id": project_id, "code": "CH001",
         "summary": "约 28 岁女性，中长发及肩，浅色职业装，左手腕一枚细银表", **extra})
     assert r.status_code == 200, r.text
@@ -87,31 +87,31 @@ class TestAssetAvoid:
 class TestComposePrompt:
     def test_lock_prepends_summary(self):
         text = va.compose_prompt("推门走进会议室", [
-            {"name": "林知夏", "code": "CH001", "consistency": "lock",
+            {"name": "温以宁", "code": "CH001", "consistency": "lock",
              "summary": "中长发及肩，浅色职业装"}])
         assert text.startswith("【一致性锁定】")
-        assert "林知夏（CH001）固定外观：中长发及肩，浅色职业装" in text
+        assert "温以宁（CH001）固定外观：中长发及肩，浅色职业装" in text
         assert text.endswith("推门走进会议室")
 
     def test_auto_and_off_do_not_touch_prompt(self):
         for mode in ("auto", "off"):
             assert va.compose_prompt("推门走进会议室", [
-                {"name": "林知夏", "code": "CH001", "consistency": mode,
+                {"name": "温以宁", "code": "CH001", "consistency": mode,
                  "summary": "中长发及肩"}]) == "推门走进会议室"
 
     def test_at_most_two_locks_and_character_first(self):
         refs = [
-            {"name": "林知夏", "code": "CH001", "consistency": "lock", "summary": "女主外观"},
+            {"name": "温以宁", "code": "CH001", "consistency": "lock", "summary": "女主外观"},
             {"name": "会议室", "code": "SC001", "consistency": "lock", "summary": "落地窗与深色长桌"},
             {"name": "旧照片", "code": "PR001", "consistency": "lock", "summary": "泛黄照片"},
         ]
         text = va.compose_prompt("镜头", refs)
-        assert "林知夏" in text and "会议室" in text
+        assert "温以宁" in text and "会议室" in text
         assert "旧照片" not in text, "最多锁两个资产，全塞进去会淹没镜头描述"
 
     def test_empty_summary_is_skipped(self):
         assert va.compose_prompt("镜头", [
-            {"name": "林知夏", "consistency": "lock", "summary": "   "}]) == "镜头"
+            {"name": "温以宁", "consistency": "lock", "summary": "   "}]) == "镜头"
 
 
 class TestComposeNegative:
@@ -195,7 +195,7 @@ class TestDryRunUsesPolicy:
             "shots": [{"shot_uid": "shot-1", "shot_code": "S01-01", "image_prompt": "走进会议室"}]})
         assert r.status_code == 200, r.text
         row = r.json()["shots"][0]
-        assert row["locked_assets"] == ["林知夏"]
+        assert row["locked_assets"] == ["温以宁"]
         assert row["avoid"] == ["不戴眼镜"]
         # 锁定描述已经进了提示词，所以字符数比原镜头提示词多
         assert row["prompt_chars"] > len("走进会议室")

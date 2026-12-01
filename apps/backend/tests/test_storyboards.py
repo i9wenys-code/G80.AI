@@ -20,10 +20,10 @@ client = TestClient(app, base_url="http://127.0.0.1:8000", raise_server_exceptio
 MODEL_JSON = {
     "episode": "第一集",
     "shots": [
-        {"scene": "高三教室 - 日", "description": "林知夏把信封塞进课桌最里层。",
+        {"scene": "高三教室 - 日", "description": "温以宁把信封塞进课桌最里层。",
          "dialogue": "旁白：那封信，我藏了十年。", "shot_size": "中景",
          "camera_move": "缓慢推进", "duration_sec": 5, "prompt": "黄昏斜阳，少女侧脸"},
-        {"scene": "走廊 - 黄昏", "description": "顾言川站在走廊尽头。", "dialogue": "",
+        {"scene": "走廊 - 黄昏", "description": "傅景行站在走廊尽头。", "dialogue": "",
          "shot_size": "近景", "camera_move": "固定镜头", "duration_sec": 4, "prompt": "逆光剪影"},
         {"scene": "教室 - 夜", "description": "空教室里的旧铁盒。", "dialogue": "",
          "shot_size": "不存在的景别", "camera_move": "滑轨", "duration_sec": 99,
@@ -69,7 +69,7 @@ def teardown_function(_func):
 
 def test_no_provider_is_reported_not_faked():
     sa._provider_config = lambda pid: {"name": pid, "base_url": "", "default_model": ""}
-    r = client.post("/api/v1/storyboards/generate", json={"script_text": "林知夏把信藏了起来。"})
+    r = client.post("/api/v1/storyboards/generate", json={"script_text": "温以宁把信藏了起来。"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] == "no_provider"
@@ -96,7 +96,7 @@ def test_generate_normalizes_shots():
         "usage": {"total_tokens": 123},
     }
     r = client.post("/api/v1/storyboards/generate", json={
-        "script_text": "第一集：重逢\n林知夏把信藏进课桌。\n顾言川站在走廊尽头。",
+        "script_text": "第一集：重逢\n温以宁把信藏进课桌。\n傅景行站在走廊尽头。",
         "execution_mode": "local",
         "max_shots": 3,
     })

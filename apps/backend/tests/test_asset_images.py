@@ -32,7 +32,7 @@ def _project() -> str:
 
 def _asset(pid: str, **over) -> dict:
     body = {
-        "name": "林知夏", "asset_type": "character", "scope": "project", "project_id": pid,
+        "name": "温以宁", "asset_type": "character", "scope": "project", "project_id": pid,
         "code": "CH001", "summary": "女主，图书编辑",
         "attributes": {"identity": "女主，图书编辑"},
     }
@@ -75,7 +75,7 @@ class TestGenerateRecords:
         assert image["locked"] is False
         assert image["is_current"] is False
         assert image["model_id"].startswith("local:")
-        assert "林知夏" in image["prompt"]
+        assert "温以宁" in image["prompt"]
         assert image["media_id"] == body["job"]["media_id"]
         assert [x["id"] for x in _images(asset_id=asset["id"])] == [image["id"]]
 

@@ -33,7 +33,7 @@ def _project() -> str:
     return r.json()["id"]
 
 
-def _asset(pid: str, name: str = "林知夏", asset_type: str = "character", **over) -> dict:
+def _asset(pid: str, name: str = "温以宁", asset_type: str = "character", **over) -> dict:
     body = {"name": name, "asset_type": asset_type, "scope": "project", "project_id": pid,
             "code": "", "summary": "", "attributes": {}}
     body.update(over)

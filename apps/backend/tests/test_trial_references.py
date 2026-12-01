@@ -47,7 +47,7 @@ def _cover() -> str:
     return r.json()["url"]
 
 
-def _asset(project_id: str, name="林知夏", cover: str | None = None) -> dict:
+def _asset(project_id: str, name="温以宁", cover: str | None = None) -> dict:
     r = client.post("/api/v1/visual-assets", json={
         "name": name, "asset_type": "character", "scope": "project",
         "project_id": project_id, "summary": "女主，旧书店老板", "cover_url": cover or "",

@@ -77,22 +77,22 @@ class TestShape:
 class TestChecks:
     def test_script_asset_and_figure_state_is_reported_honestly(self):
         p = _project()
-        _episode(p, 1, script="第一场 咖啡馆 日 内\n林知夏把信塞回去。")
-        _asset(p, "林知夏", status="draft", images=["/media/a.png"])
+        _episode(p, 1, script="第一场 咖啡馆 日 内\n温以宁把信塞回去。")
+        _asset(p, "温以宁", status="draft", images=["/media/a.png"])
         data = client.get(base(p)).json()
         by_key = {c["key"]: c for c in data["checks"]}
         assert by_key["script"]["status"] == "ok"
-        assert by_key["assets"]["status"] == "warn" and "林知夏" in by_key["assets"]["detail"]
+        assert by_key["assets"]["status"] == "warn" and "温以宁" in by_key["assets"]["detail"]
         assert by_key["figure"]["status"] == "ok"
         assert data["assets"]["with_figure"] == 1
 
     def test_locked_assets_without_cover_are_flagged(self):
         p = _project()
         _episode(p, 1)
-        _asset(p, "顾言川", status="locked")
+        _asset(p, "傅景行", status="locked")
         by_key = {c["key"]: c for c in client.get(base(p)).json()["checks"]}
         assert by_key["assets"]["status"] == "ok"
-        assert by_key["figure"]["status"] == "warn" and "顾言川" in by_key["figure"]["detail"]
+        assert by_key["figure"]["status"] == "warn" and "傅景行" in by_key["figure"]["detail"]
 
     def test_qc_fail_is_a_warning_and_appears_in_the_appendix(self):
         p = _project()
@@ -194,7 +194,7 @@ class TestAssetCsv:
     def test_csv_has_bom_crlf_and_chinese_header(self):
         p = _project()
         _episode(p, 1)
-        _asset(p, "林知夏")
+        _asset(p, "温以宁")
         r = client.get(base(p) + "/assets.csv")
         assert r.status_code == 200, r.text
         assert r.headers["content-type"].startswith("text/csv")
@@ -206,7 +206,7 @@ class TestAssetCsv:
     def test_current_image_and_review_counts_come_from_the_archive(self):
         p = _project()
         _episode(p, 1)
-        aid = _asset(p, "林知夏")
+        aid = _asset(p, "温以宁")
         for name in ("front.png", "side.png"):
             r = client.post("/api/v1/asset-images", json={
                 "url": "/media/" + name, "asset_type": "character", "asset_id": aid,
@@ -216,7 +216,7 @@ class TestAssetCsv:
             if "front" in name:
                 client.patch(f"/api/v1/asset-images/{image_id}",
                              json={"review_status": "approved", "is_current": True})
-        row = self._row(client.get(base(p) + "/assets.csv").text, "林知夏")
+        row = self._row(client.get(base(p) + "/assets.csv").text, "温以宁")
         assert row["当前图"] == "/media/front.png"
         assert row["图片数"] == "2"
         assert row["已通过"] == "1"
@@ -225,8 +225,8 @@ class TestAssetCsv:
     def test_asset_without_archive_falls_back_to_cover(self):
         p = _project()
         _episode(p, 1)
-        _asset(p, "顾言川", cover="/media/cover.png")
-        row = self._row(client.get(base(p) + "/assets.csv").text, "顾言川")
+        _asset(p, "傅景行", cover="/media/cover.png")
+        row = self._row(client.get(base(p) + "/assets.csv").text, "傅景行")
         assert row["当前图"] == "/media/cover.png"
         assert row["图片数"] == "0"
 

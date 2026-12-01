@@ -79,7 +79,7 @@ def media(monkeypatch, tmp_path):
     return root, ids
 
 
-def _character(reference_media_id, views=None, name="林知夏"):
+def _character(reference_media_id, views=None, name="温以宁"):
     cid = "c-" + uuid.uuid4().hex[:10]
     data = {"id": cid, "name": name, "reference_media_id": reference_media_id,
             "reference_views": views or []}

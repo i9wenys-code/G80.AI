@@ -32,7 +32,7 @@ def main() -> int:
 
     shots = [{"id": f"sh-i2v{stamp % 10000}{i}", "scene": f"药庐 {i + 1}", "description": f"第 {i + 1} 镜画面",
               "dialogue": f"台词 {i + 1}", "shot_size": "中景", "camera_move": "固定镜头",
-              "duration_sec": 4, "prompt": f"药庐内林知夏回头，第 {i + 1} 镜"} for i in range(5)]
+              "duration_sec": 4, "prompt": f"药庐内温以宁回头，第 {i + 1} 镜"} for i in range(5)]
     board = requests.post(f"{BASE}/api/v1/storyboards", json={
         "project_id": pid, "title": "第一集 · 图生视频", "source": "template",
         "payload": {"episodes": [{"title": "第一集", "shots": shots}]}}).json()["board"]

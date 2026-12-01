@@ -18,7 +18,7 @@ def _project() -> dict:
     return r.json()
 
 
-def _create(name="林知夏", **kwargs) -> dict:
+def _create(name="温以宁", **kwargs) -> dict:
     payload = {"name": name, "asset_type": "character", **kwargs}
     r = client.post("/api/v1/visual-assets", json=payload)
     assert r.status_code == 200, r.text
@@ -39,7 +39,7 @@ def test_create_project_asset_has_v1_and_ref():
 
     detail = client.get(f"/api/v1/visual-assets/{asset['id']}").json()
     assert [v["version_no"] for v in detail["versions"]] == [1]
-    assert detail["versions"][0]["snapshot"]["name"] == "林知夏"
+    assert detail["versions"][0]["snapshot"]["name"] == "温以宁"
     # 项目自有资产自动归属当前项目
     assert [p["project_id"] for p in detail["usage"]["projects"]] == [project["id"]]
 
@@ -90,7 +90,7 @@ def test_locked_asset_rejects_silent_overwrite():
     assert blocked.status_code == 409
     assert "锁定" in blocked.json()["detail"]
     # 改名被拒绝后，名称保持不变
-    assert client.get(f"/api/v1/visual-assets/{asset['id']}").json()["asset"]["name"] == "林知夏"
+    assert client.get(f"/api/v1/visual-assets/{asset['id']}").json()["asset"]["name"] == "温以宁"
 
     unlocked = client.patch(f"/api/v1/visual-assets/{asset['id']}", json={"status": "confirmed"})
     assert unlocked.status_code == 200

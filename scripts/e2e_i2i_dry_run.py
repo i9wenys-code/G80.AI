@@ -47,12 +47,12 @@ def main() -> int:
                         files={"file": ("ref59.png", ref_bytes, "image/png")},
                         data={"purpose": "visual_asset"}).json()["url"]
     asset = requests.post(f"{BASE}/api/v1/visual-assets", json={
-        "name": "林知夏", "asset_type": "character", "scope": "project",
+        "name": "温以宁", "asset_type": "character", "scope": "project",
         "project_id": pid, "summary": "女主", "cover_url": url}).json()["asset"]
 
     shots = [{"id": f"sh-dry{stamp % 10000}{i}", "scene": f"旧书店 {i + 1}", "description": f"第 {i + 1} 镜画面",
               "dialogue": f"台词 {i + 1}", "shot_size": "中景", "camera_move": "固定镜头",
-              "duration_sec": 4, "prompt": f"雨夜旧书店，林知夏翻药典，第 {i + 1} 镜"} for i in range(5)]
+              "duration_sec": 4, "prompt": f"雨夜旧书店，温以宁翻药典，第 {i + 1} 镜"} for i in range(5)]
     board = requests.post(f"{BASE}/api/v1/storyboards", json={
         "project_id": pid, "title": "第一集 · 空跑", "source": "template",
         "payload": {"episodes": [{"title": "第一集", "shots": shots}]}}).json()["board"]

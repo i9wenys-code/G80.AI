@@ -28,7 +28,7 @@ def _board(payload: dict) -> dict:
 
 
 def _shot(**extra) -> dict:
-    return {"scene": "会议室 - 日", "description": "林知夏推门走进会议室",
+    return {"scene": "会议室 - 日", "description": "温以宁推门走进会议室",
             "dialogue": "", "shot_size": "中景", "camera_move": "固定镜头",
             "duration_sec": 4, "prompt": "会议室，白天，冷白光", **extra}
 
@@ -112,11 +112,11 @@ class TestGuidance:
             "title": "建议", "source": "manual", "project_id": project["id"],
             "payload": {"episodes": [{"title": "第一集", "shots": [
                 _shot(control_mode="i2v", hero=True),
-                _shot(description="林知夏递出那张泛黄的照片", shot_size="特写"),
+                _shot(description="温以宁递出那张泛黄的照片", shot_size="特写"),
             ]}]}}).json()["board"]
         # 给第二镜绑一个带封面的角色资产，验证「没设置时按素材推断成 Ref-Asset」。
         asset = client.post("/api/v1/visual-assets", json={
-            "name": "林知夏", "asset_type": "character", "scope": "project",
+            "name": "温以宁", "asset_type": "character", "scope": "project",
             "project_id": project["id"], "code": "CH001", "summary": "中长发",
             "cover_url": "/media/cover.png", "attributes": {}}).json()["asset"]
         second_uid = board["payload"]["episodes"][0]["shots"][1]["id"]
