@@ -1,6 +1,6 @@
 # 80era 短剧工作台
 
-> 仓库地址：`https://github.com/i9wensyc-code/G80.AI`
+> 仓库地址：`https://github.com/i9wenys-code/G80.AI`
 > 许可：AGPL-3.0 · 平台：Windows 10 / 11 · 形态：本地桌面应用（不上传你的素材）
 
 Windows 本地优先的**短剧 / 漫剧 / AI 视频生产工作台**。把一部短剧从小说、剧本、资产、分镜、
