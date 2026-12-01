@@ -53,6 +53,14 @@ if (!$SkipDesktopPublish) {
 }
 if (!(Test-Path (Join-Path $Publish "80era.exe"))) { throw "Published 80era.exe not found in $Publish" }
 
+# 离线执行脚本：语义复核、口型、配音、动作扫描都由本机 Python 跑独立脚本，
+# 后端起子进程时按相对路径找 <安装目录>\scripts\local_*.py。漏拷不会报编译错，
+# 只会在用的时候静默变成「缺少离线执行脚本」，所以打包时必须一并带上。
+Write-Host "[2.5/4] Copy offline helper scripts..."
+$PublishScripts = Join-Path $Publish "scripts"
+New-Item -ItemType Directory -Path $PublishScripts -Force | Out-Null
+Copy-Item (Join-Path $PSScriptRoot "local_*.py") $PublishScripts -Force
+
 Write-Host "[3/4] Create portable ZIP..."
 $Artifacts = Join-Path $Root "artifacts"
 New-Item -ItemType Directory -Path $Artifacts -Force | Out-Null

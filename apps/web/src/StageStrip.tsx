@@ -11,7 +11,7 @@ import { ChevronRight, CircleAlert, CircleCheck, CircleDot } from 'lucide-react'
  * 既看不出上游有没有东西，也不知道做完该去哪。这里只读 `/workflow` 已有的
  * evidence/status，不新增任何判定：证据数量不等于质量验收。
  */
-export type StageKey = 'create' | 'import' | 'assets' | 'script' | 'boards' | 'trial' | 'production' | 'edit' | 'release'
+export type StageKey = 'create' | 'import' | 'script' | 'extract' | 'assets' | 'boards' | 'trial' | 'production' | 'edit' | 'release'
 
 type Stage = {
   key: StageKey; label: string; path: string; status: 'todo' | 'doing' | 'done'

@@ -1,8 +1,11 @@
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
+import {ArrowUpRight, CircleAlert} from 'lucide-react'
 import catalog from './workbenchCatalog.json'
 import {useCurrentProject} from './currentProject'
 import ProjectWorkflow from './ProjectWorkflow'
+import FlowRail from './FlowRail'
+import {useProjectFlow, STATUS_LABEL} from './flow'
 
 export const centerInfo:Record<string,{title:string;group:string;desc:string}>={
  '/creation-center':{title:'剧本与导演中心',group:'creation',desc:'原稿和草稿用于整理改编，独立分集作为定稿与版本来源，导演卡约束后续分镜。'},
@@ -12,11 +15,96 @@ export const centerInfo:Record<string,{title:string;group:string;desc:string}>={
  '/system-center':{title:'模型与连接中心',group:'system',desc:'先检查运行环境与本机服务，再配置模型、Provider和工作流；登记或连通不等于整条链路可执行。'},
  '/advanced':{title:'高级工具与兼容入口',group:'advanced',desc:'集中保留旧管线、诊断、验收和开发工具。旧数据底座不自动合并，进入后核对项目范围。'},
 }
+
+/** 状态小圆点：主线做正事，其余是辅助入口。颜色只表达"要不要先看"，不用来打分。 */
+function tone(status:string){
+ if(status==='主线') return 'main'
+ if(status==='条件可用') return 'cond'
+ if(status==='已移除') return 'gone'
+ return 'aux'
+}
+// 主线排前面；同组内按目录顺序，不再造第二套层级。
+const RANK:Record<string,number>={'主线':0,'条件可用':1,'专用':2,'测试':3,'诊断':3,'验收':3,'受限':4,'旧专用':4,'已移除':5}
+
 export function WorkspaceCenter({path}:{path:string}){
  const info=centerInfo[path], [query,setQuery]=useState('')
- const modules=catalog.modules.filter(m=>(m.group===info.group||info.group==='advanced'&&m.group==='retired')&&`${m.name} ${m.purpose} ${m.decision}`.toLowerCase().includes(query.toLowerCase()))
- return <div className="page"><div className="page-title"><div><div className="eyebrow">WORKSPACE CENTER</div><h1>{info.title}</h1><p>{info.desc}</p></div><Link className="outline-button" to="/guide">查看全程使用方案与功能对比</Link></div><label className="script-field">查找本中心功能<input aria-label="查找本中心功能" value={query} onChange={e=>setQuery(e.target.value)}/></label><div className="center-grid">{modules.map(m=><article className="panel center-card" key={m.path}><div className="pf-row"><h3>{m.name}</h3><span className="muted-label">{m.status}</span></div><p>{m.purpose}</p><p><b>产出：</b>{m.output}</p><p className="center-boundary">{m.decision}</p><Link className="outline-button" to={m.path}>{m.group==='retired'?'查看旧入口说明':'打开功能'}</Link></article>)}</div>{!modules.length&&<p>没有匹配的功能。</p>}{info.group==='delivery'&&<p><Link to="/project-files">打开分集文件与统一版本导出</Link> · <Link to="/workflow">返回当前作品流程</Link></p>}</div>
+ const [project]=useCurrentProject()
+ const {flow}=useProjectFlow(project?.id)
+ // 创作栏把「设定资产」并进来：侧栏只留一个创作入口，资产不再单开一层。
+ // 分镜虽然登记在生产组，但它是从剧本直接长出来的，留在创作里才找得到。
+ const groups=info.group==='advanced'?['advanced','retired']:info.group==='creation'?['creation','assets']:[info.group]
+ const extra=info.group==='creation'?['/storyboards']:[]
+ const all=catalog.modules.filter(m=>groups.includes(m.group)||extra.includes(m.path))
+ const modules=all
+   .filter(m=>`${m.name} ${m.purpose} ${m.output} ${m.decision}`.toLowerCase().includes(query.trim().toLowerCase()))
+   .slice().sort((a,b)=>(RANK[a.status]??9)-(RANK[b.status]??9))
+ const here=flow?.stages.find(s=>s.key===flow.current_stage)
+ const hereIndex=flow?flow.stages.findIndex(s=>s.key===flow.current_stage):-1
+ // 待办只列「没做完或上游变了」的，最多三条：长列表等于没有重点。
+ const behind=(flow?.stages||[]).filter(s=>s.status!=='done'||s.stale)
+   .sort((a,b)=>(b.stale?1:0)-(a.stale?1:0))
+   .slice(0,3)
+ return <div className="page ws-page">
+  <div className="ws-head">
+   <div><div className="eyebrow">WORKSPACE</div><h1>{info.title}</h1><p>{info.desc}</p></div>
+   <Link className="outline-button" to="/guide">全程使用方案</Link>
+  </div>
+
+  <FlowRail/>
+
+  <div className="ws-cols">
+   <section className="panel ws-now">
+    <h3>本步要做的</h3>
+    {!project?<p className="ws-muted">先在右上角选一个当前作品，这里会跟着它的进度走。</p>
+     :!flow?<p className="ws-muted">正在读取项目进度…</p>
+     :!here?<p className="ws-muted">这份流程里没有当前阶段，去<Link to="/workflow">流程页</Link>核对。</p>
+     :<>
+      <div className="ws-now-head">
+       <b>第 {hereIndex+1} 步 · {here.label}</b>
+       <span className={`ws-badge ${here.stale?'warn':here.status}`}>{here.stale?'待复核':STATUS_LABEL[here.status]??here.status}</span>
+      </div>
+      <p className="ws-evidence">{here.evidence||'还没有记录产物'}</p>
+      {here.stale&&<p className="ws-warn"><CircleAlert size={13}/> 上游或本阶段内容改过，已有产物保留；核对后重新确认本阶段。</p>}
+      <div className="ws-actions">
+       <Link className="primary-button" to={thatPath(project.id,here)}>进入本阶段</Link>
+       <Link className="outline-button" to="/workflow">记录进度</Link>
+      </div>
+     </>}
+   </section>
+   <section className="panel">
+    <h3>卡在哪</h3>
+    {!flow?<p className="ws-muted">选好作品后显示上游依赖。</p>
+     :behind.length===0?<p className="ws-muted">这十个阶段都已确认完成；改动上游会让下游自动变成「待复核」。</p>
+     :<div className="ws-behind">{behind.map(s=><Link key={s.key} className="ws-behind-row" to={thatPath(project!.id,s)}>
+       <span className={`dot ${s.stale?'warn':s.status}`}/>
+       <b>{s.label}</b>
+       <small>{s.stale?'上游有变化，待复核':STATUS_LABEL[s.status]??s.status}</small>
+       <em>{s.evidence}</em>
+      </Link>)}</div>}
+   </section>
+  </div>
+
+  <div className="ws-sec">
+   <h2>全部功能</h2><small>{all.length} 项 · 点名字直接进，不再有中间页</small>
+   <label className="ws-search">查找<input aria-label="查找本区功能" value={query} onChange={e=>setQuery(e.target.value)} placeholder="名称、用途或限制"/></label>
+  </div>
+  <div className="ws-grid">
+   {modules.map(m=><Link className="ws-fn" key={m.path} to={m.path} title={m.decision||m.purpose}>
+    <span className={`dot ${tone(m.status)}`}/>
+    <b>{m.name}</b>
+    <small>{m.purpose}</small>
+    <span className="ws-fn-foot"><em>{m.status}</em><ArrowUpRight size={12}/></span>
+   </Link>)}
+  </div>
+  {!modules.length&&<p className="ws-muted">没有匹配的功能。</p>}
+ </div>
 }
+
+/** 第 1 步没有独立页面，落在项目工作区里。 */
+function thatPath(projectId:string,s:{key:string;path:string}){
+ return s.key==='create'?`/projects/${projectId}`:s.path
+}
+
 export function CurrentWorkflow(){const [project]=useCurrentProject();return <div className="page"><h1>当前作品流程</h1>{project?<><p>{project.name} · 进度按项目保存，实际产物在对应模块执行并核对。</p><ProjectWorkflow key={project.id} projectId={project.id} onEnter={()=>{}}/><Link className="outline-button" to={`/projects/${project.id}`}>打开作品工作区 / 完成归档</Link></>:<p>请先在顶栏选择作品，或<Link to="/projects">新建作品</Link>。</p>}</div>}
 export function RetiredModule({path}:{path:string}){const m=catalog.modules.find(m=>m.path===path)!;return <div className="page"><h1>{m.name}已归并</h1><section className="panel pf-section"><p>{m.purpose}。当前工程未注册其提交接口，已移除失效表单。</p><p>{m.decision}。已有项目、上传媒体和历史记录保留。</p><div className="pf-row"><Link className="primary-button" to="/trial-production">镜头试生产 / 实际生成</Link><Link className="outline-button" to="/quick-test">环境短片测试</Link><Link className="outline-button" to="/guide">查看正确流程</Link></div></section></div>}
 export function UsageGuide(){

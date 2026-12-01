@@ -60,6 +60,18 @@ export type McStats = {
   total: number; ready: number; pending: number; unverified: number; workflows: number; bindings: number; note: string;
 }
 export type McFacets = { categories: string[]; providers: string[]; runtimes: string[]; statuses: string[] }
+export type McCatalogItem = {
+  id: string; name: string; family?: string | null; category: string; modality?: string | null;
+  direction?: string | null; latest?: string | null; vram?: string | null;
+  integration: 'registry' | 'pipeline' | 'planned'; workflow?: string | null; note?: string;
+  registered: boolean; status?: string | null; enabled?: boolean; registry_version?: string | null;
+  workflow_path?: string | null;
+}
+export type McCatalog = {
+  version: string; note: string; total: number;
+  matched: McCatalogItem[]; built_in: McCatalogItem[]; missing: McCatalogItem[];
+  counts: { total: number; matched: number; built_in: number; missing: number; missing_actionable: number };
+}
 
 export const apiPaths = {
   health: '/api/v1/health',
@@ -130,7 +142,8 @@ export async function fetchProjectSpec(projectId?: string | null): Promise<Proje
 }
 
 // 视觉资产库：全局/项目两级 + 不可覆盖版本
-export type VisualAssetType = 'character' | 'scene' | 'prop' | 'wardrobe' | 'style'
+// audio = 音色 / 配乐 / 音效：与画面资产共用版本和编号（AU），但没有定妆图，也不进镜头参考图注入。
+export type VisualAssetType = 'character' | 'scene' | 'prop' | 'wardrobe' | 'style' | 'audio'
 export type VisualAssetScope = 'global' | 'project'
 export type VisualAssetStatus = 'draft' | 'confirmed' | 'locked' | 'archived'
 export type VisualAsset = {
@@ -419,4 +432,45 @@ export type BatchCreateResult = {
   batch_id: string; status: string; created_count: number
   items: { item_id: string; seq: number; project_name: string; episode_name: string; job_id: string; status: string }[]
   poll_url: string
+}
+
+// ---------------------------------------------------------------- 图片档案（A7）
+/**
+ * 每张图一条档案：模型、提示词、参考图、版本、审核状态、是否正式资产。
+ * 与 VisualAsset 的区别是粒度——资产是「林知夏是谁」，这里是「这一版定妆图」。
+ */
+export type AssetImageType =
+  | 'character' | 'scene' | 'prop' | 'wardrobe' | 'style'
+  | 'storyboard' | 'keyframe' | 'promo' | 'vfx'
+export type AssetImageReview = 'pending' | 'approved' | 'rejected'
+export type AssetImage = {
+  id: string; asset_id: string; project_id: string; asset_type: AssetImageType
+  subject_name: string; episode: string; scene_name: string; shot_id: string; shot_code: string
+  media_id: string; url: string; filename: string; role: string
+  source: 'generate' | 'upload' | 'adopt' | 'import'
+  model_id: string; model_label: string; prompt: string; negative: string
+  ref_images: { url: string; angle?: string; note?: string }[]
+  version_no: number; review_status: AssetImageReview; locked: boolean; is_current: boolean
+  note: string; created_at: string; updated_at: string
+}
+
+export async function fetchAssetImages(assetId: string): Promise<AssetImage[]> {
+  const data = await api<{ items: AssetImage[] }>(`/api/v1/asset-images?asset_id=${encodeURIComponent(assetId)}`)
+  return data.items ?? []
+}
+
+/** 把这张已通过的图回滚为资产当前图。正式图锁着时也能用，和普通 PATCH 的区别就在这。 */
+export async function rollbackAssetImage(id: string): Promise<{ image: AssetImage; changed: boolean }> {
+  return api<{ image: AssetImage; changed: boolean }>(
+    `/api/v1/asset-images/${encodeURIComponent(id)}/rollback`, { method: 'POST' })
+}
+
+export async function patchAssetImage(
+  id: string,
+  patch: Partial<Pick<AssetImage, 'review_status' | 'locked' | 'note' | 'episode' | 'scene_name' | 'shot_id' | 'shot_code' | 'is_current'>>,
+): Promise<AssetImage> {
+  const data = await api<{ image: AssetImage }>(`/api/v1/asset-images/${encodeURIComponent(id)}`, {
+    method: 'PATCH', body: JSON.stringify(patch),
+  })
+  return data.image
 }

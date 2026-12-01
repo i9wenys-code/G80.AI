@@ -19,11 +19,16 @@ import { statusLabel, statusGroup, type StatusFilter } from './projectStatus'
 import FrontendUpdateNotice from './FrontendUpdateNotice'
 import catalog from './workbenchCatalog.json'
 import {WorkspaceCenter,CurrentWorkflow,UsageGuide,RetiredModule,centerInfo} from './WorkspaceCenters'
+import FlowRail from './FlowRail'
+import { useProjectFlow } from './flow'
+import PageBoundary from './PageBoundary'
+import { ThemeButton, ThemePanel } from './ThemePicker'
 import {projectDate} from './projectDate'
 import ProjectTypeFilter,{projectKind,type ProjectKind} from './ProjectTypeFilter'
 const StoryboardStudio = lazy(() => import('./StoryboardStudio'))
 const ProjectFiles = lazy(() => import('./ProjectFiles'))
 const VisualAssetLibrary = lazy(() => import('./VisualAssetLibrary'))
+const ImageAssetCenter = lazy(() => import('./ImageAssetCenter'))
 const VoiceStudio = lazy(() => import('./VoiceStudio'))
 const EditorStudio = lazy(() => import('./EditorStudio'))
 const QualityStudio = lazy(() => import('./QualityStudio'))
@@ -58,27 +63,22 @@ const ProductionAcceptance = lazy(() => import('./ProductionAcceptance'))
 const TrialProductionStudio = lazy(() => import('./TrialProductionStudio'))
 const ReworkOrders = lazy(() => import('./ReworkOrders'))
 
-const navGroups:{key:string;label:string;icon:typeof Gauge;items:{label:string;path:string;icon:typeof Gauge}[]}[]=[
- {key:'workbench',label:'工作台',icon:Gauge,items:[{label:'工作台首页',path:'/',icon:Gauge},{label:'全程使用方案',path:'/guide',icon:BookOpen}]},
- {key:'projects',label:'作品管理',icon:FolderKanban,items:[{label:'全部项目',path:'/projects',icon:FolderKanban},{label:'当前作品流程',path:'/workflow',icon:Workflow}]},
- {key:'creation',label:'创作与导演',icon:BookOpen,items:[{label:'剧本与导演中心',path:'/creation-center',icon:BookOpen},{label:'资产与素材中心',path:'/asset-center',icon:Boxes},{label:'分集与分镜',path:'/storyboards',icon:Clapperboard}]},
- {key:'production',label:'镜头与生产',icon:Film,items:[{label:'镜头与生产中心',path:'/production-center',icon:Film}]},
- {key:'delivery',label:'后期与交付',icon:Archive,items:[{label:'后期与交付中心',path:'/delivery-center',icon:Archive}]},
- {key:'system',label:'模型与连接',icon:Settings,items:[{label:'模型与连接中心',path:'/system-center',icon:Settings}]},
- {key:'advanced',label:'高级工具',icon:Cpu,items:[{label:'高级工具与兼容入口',path:'/advanced',icon:Cpu}]},
+/**
+ * 左侧只留一排图标：它回答「去哪个工作区」，不回答「有哪些功能」。
+ *
+ * 以前这里嵌套了两层——分组 → 中心页 → 卡片 → 真正的页面，找一件事要点四次。
+ * 现在点图标进工作区，工作区里直接平铺全部功能；第几步由页面顶部流程条表达。
+ */
+const railAreas:{key:string;label:string;path:string;icon:typeof Gauge;groups:string[]}[]=[
+ {key:'home',label:'首页',path:'/',icon:Gauge,groups:[]},
+ {key:'works',label:'作品',path:'/projects',icon:FolderKanban,groups:['projects']},
+ {key:'creation',label:'创作',path:'/creation-center',icon:BookOpen,groups:['creation','assets']},
+ {key:'production',label:'生产',path:'/production-center',icon:Film,groups:['production']},
+ {key:'delivery',label:'交付',path:'/delivery-center',icon:Archive,groups:['delivery']},
+ {key:'system',label:'设置',path:'/system-center',icon:Settings,groups:['system']},
+ {key:'advanced',label:'高级',path:'/advanced',icon:Cpu,groups:['advanced','retired']},
 ]
-const productionStages=catalog.stages.map((s,i)=>({no:String(i+1).padStart(2,'0'),label:s.title,path:s.path}))
-const quickEntries = [
-  { label: 'Agent制作中心', desc: '逐步提案、人工确认、试拍与审片', icon: Workflow, color: 'lavender', path: '/agents' },
-  { label: '小说与剧本', desc: '导入文本、生成分集', icon: BookOpen, color: 'lavender', path: '/story' },
-  { label: '角色库', desc: '定妆图与年龄版本', icon: UsersIcon, color: 'mint', path: '/assets?type=character' },
-  { label: '场景库', desc: '空镜与空间锚点', icon: MountainIcon, color: 'blue', path: '/assets?type=scene' },
-  { label: '道具库', desc: '关键道具与状态', icon: PackageIcon, color: 'peach', path: '/assets?type=prop' },
-  { label: '故事板与分镜', desc: '场次、镜头与绑定', icon: Clapperboard, color: 'peach', path: '/storyboards' },
-  { label: '关键帧与代表试拍', desc: '先建草稿、再实际生成', icon: Image, color: 'blue', path: '/trial-production' },
-  { label: '镜头与正式制作', desc: '按验证过的方式分批执行', icon: Video, color: 'pink', path: '/production-center' },
-  { label: '剪辑与成片', desc: '时间线、字幕与导出', icon: Film, color: 'yellow', path: '/editor' },
-]
+const navGroups = railAreas.map(a=>({key:a.key,label:a.label,icon:a.icon,items:[{label:a.label,path:a.path,icon:a.icon}]}))
 function App() {
   const [mode, setMode] = useState<RuntimeMode>('local')
   const [modeSaved, setModeSaved] = useState(false)
@@ -87,18 +87,16 @@ function App() {
   const [projectSource, setProjectSource] = useState<'demo'|'api'>('api')
   const projectRequest=useRef(0)
   const [notice, setNotice] = useState('')
-  const [collapsed, setCollapsed] = useState(false)
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ workbench: true })
   const [currentProject, setCurrentProject] = useCurrentProject()
   const navigate = useNavigate()
   const location = useLocation()
 
   const moduleGroup=catalog.modules.find(m=>m.path===location.pathname)?.group
-  const activeGroup = navGroups.find(g => g.items.some(i => i.path === '/' ? location.pathname === '/' : location.pathname === i.path || location.pathname.startsWith(i.path + '/')))?.key ?? (moduleGroup==='assets'?'creation':moduleGroup==='retired'?'advanced':moduleGroup)
-
-  useEffect(() => {
-    if (activeGroup) setOpenGroups(prev => (prev[activeGroup] ? prev : { ...prev, [activeGroup]: true }))
-  }, [activeGroup])
+  // 当前位置属于哪个工作区：先看显式路径，再看模块目录登记的分组（分镜页不在任何中心路径下）。
+  const activeArea = location.pathname==='/'?'home'
+    :location.pathname.startsWith('/workflow')?'works'
+    :railAreas.find(a=>a.path!=='/'&&(location.pathname===a.path||location.pathname.startsWith(a.path+'/')))?.key
+    ?? railAreas.find(a=>moduleGroup&&a.groups.includes(moduleGroup as string))?.key
 
   const reloadProjects=useCallback(async()=>{
     const request=++projectRequest.current
@@ -139,44 +137,29 @@ function App() {
   }
 
   const currentTitle = useMemo(() => {
+    if (location.pathname === '/') return '工作台首页'
     if (location.pathname.startsWith('/projects/')) return '项目工作区'
-    const hit = navGroups.flatMap(g => g.items).find(i => i.path === location.pathname)
-    if (hit) return hit.label
+    if (location.pathname==='/workflow') return '当前作品流程'
+    if (location.pathname==='/guide') return '全程使用方案'
     return catalog.modules.find(m=>m.path===location.pathname)?.name || centerInfo[location.pathname]?.title || '80era 工作台'
   }, [location.pathname])
 
   return <div className="app-shell">
-    <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
-      <div className="brand"><div className="brand-mark"><Aperture size={20}/></div>{!collapsed && <div><b>80era</b><small>短剧 · 漫剧 · 视频工作台</small></div>}<button className="icon-button collapse" onClick={() => setCollapsed(value=>!value)} title={collapsed?'展开导航':'收起导航'} aria-label={collapsed?'展开导航':'收起导航'} aria-expanded={!collapsed} aria-controls="workbench-navigation"><Menu size={17}/></button></div>
-      <div className="nav-scroll" id="workbench-navigation">
-        {navGroups.map(group => {
-          const isOpen = !!openGroups[group.key]
-          const isActiveGroup = activeGroup === group.key
-          return <div className={`nav-group ${isActiveGroup ? 'current' : ''}`} key={group.key}>
-            <button
-              className={`nav-group-head ${isOpen ? 'open' : ''}`}
-              title={collapsed ? `展开${group.label}` : undefined}
-              aria-label={collapsed ? `展开${group.label}` : group.label}
-              aria-expanded={!collapsed&&isOpen}
-              aria-controls={`nav-group-${group.key}`}
-              onClick={() => {
-                if (collapsed) { setCollapsed(false);setOpenGroups(prev=>({...prev,[group.key]:true}));return }
-                setOpenGroups(prev => ({ ...prev, [group.key]: !prev[group.key] }))
-              }}
-            >
-              <group.icon size={17}/>
-              {!collapsed && <><span>{group.label}</span><ChevronDown size={14} className="nav-chevron"/></>}
-            </button>
-            {!collapsed && isOpen && <div className="nav-sub" id={`nav-group-${group.key}`}>
-              {group.items.map(item => <NavLink key={item.path + item.label} to={item.path} end={item.path === '/'}
-                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-                <item.icon size={15}/><span>{item.label}</span>
-              </NavLink>)}
-            </div>}
-          </div>
-        })}
-      </div>
-      {!collapsed && <div className="sidebar-bottom"><div className="storage-card"><div className="storage-head"><HardDrive size={15}/> 本地工作空间</div><div className="storage-note">本地素材默认保留在当前设备</div><small>保存后再切换项目；云端任务需明确授权</small></div><div className="user-row"><div className="avatar">80</div><div><b>本地工作区</b><small>个人创作空间</small></div><ChevronDown size={15}/></div></div>}
+    <aside className="sidebar rail" aria-label="工作区">
+      <Link to="/" className="rail-logo" title="80era 工作台首页" aria-label="工作台首页"><Aperture size={23}/></Link>
+      <nav className="rail-nav">
+        {railAreas.map(area => <NavLink
+          key={area.key}
+          to={area.path}
+          end={area.path === '/'}
+          className={`rail-item ${activeArea === area.key ? 'active' : ''}`}
+          title={area.label}
+        >
+          <area.icon size={21}/>
+          <small>{area.label}</small>
+        </NavLink>)}
+      </nav>
+      <Link className="rail-bottom" to="/guide" title="全程使用方案">?</Link>
     </aside>
 
     <main className="main-shell">
@@ -201,12 +184,14 @@ function App() {
             <button className={mode==='hybrid'?'selected':''} onClick={() => changeMode('hybrid')}><Layers3 size={14}/>混合</button>
           </div>
           <span className={`save-state ${modeSaved?'saved':''}`}>{modeSaved?'已保存':'模式设置'}</span>
-          
+          <ThemeButton/>
           <div className="avatar small-avatar">80</div>
         </div>
       </header>
       <div className="content-area">
         <Suspense fallback={<div className="page" role="status">正在加载工作区…</div>}>
+        {/* 换页时重建兜底，否则某一页报错后会一直卡在那块错误信息上。 */}
+        <PageBoundary key={`${currentProject?.id??'_'}:${location.pathname}`}>
         <Routes key={currentProject?.id??'_unassigned'}>
           {Object.keys(centerInfo).map(path=><Route key={path} path={path} element={<WorkspaceCenter path={path}/>}/>)}
           <Route path="/workflow" element={<CurrentWorkflow/>}/>
@@ -215,6 +200,7 @@ function App() {
           <Route path="/storyboards" element={<StoryboardStudio/>}/>
           <Route path="/project-files" element={<ProjectFiles/>}/>
           <Route path="/assets" element={<VisualAssetLibrary/>}/>
+          <Route path="/image-assets" element={<ImageAssetCenter/>}/>
           <Route path="/asset-vault" element={<AssetVaultStudio/>}/>
           <Route path="/integration-tests" element={<IntegrationTestCenter/>}/>
           <Route path="/deployment" element={<DeploymentStudio/>}/>
@@ -261,6 +247,7 @@ function App() {
           <Route path="/story" element={null}/>
           <Route path="*" element={<Dashboard projects={projects} source={projectSource} apiState={apiState}/>}/>
         </Routes>
+        </PageBoundary>
         <PersistentStoryWorkspace projectId={currentProject?.id??'_unassigned'}/>
         </Suspense>
       </div>
@@ -307,6 +294,10 @@ function Dashboard({projects, source, apiState}:{projects:Project[];source:strin
   const hero = currentProject ? projects.find(p => p.id === currentProject.id) ?? null : null
   const target = hero ?? recent[0] ?? null
   const targetStat = target ? stats[target.id] : undefined
+  // 顶栏那张卡以前只按「有没有集数/有没有跑过生产」推断阶段，和下面的流程条对不上；
+  // 有流程记录时以流程为准，没有记录才退回估算并明说是估算。
+  const { flow: dashboardFlow } = useProjectFlow(target?.id)
+  const dashboardHere = dashboardFlow?.stages.find(s => s.key === dashboardFlow.current_stage)
 
   return <div className="page">
     <PageTitle eyebrow="创作总览 · WORKSPACE" title="让创意，一步步成为作品" desc="从剧本、视觉资产、分镜到视频与成片，在一个项目中完成短剧制作。" action={<button className="primary-button" onClick={() => navigate('/projects')}><Plus size={16}/> 新建项目</button>}/>
@@ -316,7 +307,7 @@ function Dashboard({projects, source, apiState}:{projects:Project[];source:strin
         <div className="banner-tag"><Sparkles size={13}/> {target ? '继续上次的创作' : '从一个新项目开始'}</div>
         <h2>{target ? target.name : '还没有项目'}</h2>
         <p>{target
-          ? `${stageLabel(targetStat)} · ${targetStat ? `${targetStat.episodes || 0} 集 · 生产 ${targetStat.production_runs || 0} 次 · 质检 ${targetStat.quality_reviews || 0} 次` : '读取进度中…'}`
+          ? `${dashboardHere?.label ?? stageLabel(targetStat)} · ${targetStat ? `${targetStat.episodes || 0} 集 · 生产 ${targetStat.production_runs || 0} 次 · 质检 ${targetStat.quality_reviews || 0} 次` : '读取进度中…'}`
           : '建立项目空间后，剧本、资产、分镜和成片都会归到这个项目下。'}</p>
         <div className="banner-actions">
           {target
@@ -327,7 +318,7 @@ function Dashboard({projects, source, apiState}:{projects:Project[];source:strin
         </div>
       </div>
       <div className="continue-side">
-        <div className="continue-stage"><span>当前阶段</span><b>{stageLabel(targetStat)}</b></div>
+        <div className="continue-stage"><span>{dashboardFlow ? '当前阶段（按流程记录）' : '当前阶段（按产出估算）'}</span><b>{dashboardFlow ? (dashboardHere?.label ?? '进度未记录') : stageLabel(targetStat)}</b></div>
         <div className="continue-mini">
           <div><b>{targetStat?.episodes ?? 0}</b><span>集</span></div>
           <div><b>{targetStat?.production_runs ?? 0}</b><span>生产</span></div>
@@ -337,19 +328,10 @@ function Dashboard({projects, source, apiState}:{projects:Project[];source:strin
       </div>
     </div>
 
-    <div className="section-heading"><div><h2>制作流程</h2><p>按顺序推进，也可以从任意阶段继续</p></div><span className="muted-label">9 个主阶段</span></div>
-    <div className="stage-strip">
-      {productionStages.map((stage, i) => <Link key={stage.no} className="stage-item" to={stage.path}>
-        <span className="stage-no">{stage.no}</span>
-        <b>{stage.label}</b>
-        {i < productionStages.length - 1 && <i className="stage-link"/>}
-      </Link>)}
-    </div>
-
-    <div className="section-heading lower-heading"><div><h2>快捷入口</h2><p>直接进入具体创作动作</p></div><span className="muted-label">资产、镜头与成片</span></div>
-    <div className="module-grid">
-      {quickEntries.map(({label:title,desc,icon:Icon,color,path})=><Link className="module-card" to={path} key={title}><div className={`module-icon ${color}`}><Icon size={19}/></div><div className="module-text"><b>{title}</b><span>{desc}</span></div><span className="card-arrow">↗</span></Link>)}
-    </div>
+    {/* 原来这里有「9 个主阶段」卡片和「快捷入口」两组，和侧栏表达的是同一批页面。
+        现在合成一条带真实进度的流程条：它读的是这份作品自己的 /workflow。 */}
+    <div className="section-heading"><div><h2>制作流程</h2><p>按顺序推进，也可以从任意阶段继续</p></div><Link to="/workflow" className="text-link">记录进度 <span>→</span></Link></div>
+    <FlowRail note="每一格的完成态来自流程页的人工记录；证据数量不等于质量验收。"/>
 
     <div className="section-heading lower-heading"><div><h2>最近项目</h2><p>当前阶段与产出进度</p></div><Link to="/projects" className="text-link">全部项目 <span>→</span></Link></div>
     <div className="project-grid">{recent.map((p,i)=><ProjectCard key={p.id} project={p} index={i} stat={stats[p.id]} onOpen={()=>navigate(`/projects/${p.id}`)}/>)}</div>
@@ -482,6 +464,7 @@ function Tasks({apiState}:{apiState:string}) {
 function SettingsPage({mode,apiState}:{mode:RuntimeMode;apiState:string}) {
   return <div className="page"><PageTitle eyebrow="PREFERENCES" title="系统设置" desc="管理工作台运行偏好、连接信息和数据安全策略。"/>
     <div className="panel settings-panel"><h3>默认运行模式</h3><p>当前默认模式：<b>{mode==='local'?'本地模式':mode==='cloud'?'云端模式':'混合模式'}</b></p><div className="setting-info"><ShieldCheck size={18}/><span>运行模式保存需要后端服务支持；具体任务还可能被项目级或任务级设置覆盖。</span></div><div className="setting-info"><Monitor size={18}/><span>后端连接状态：{apiState==='online'?'已连接':apiState==='offline'?'未连接':'检查中'}</span></div></div>
+    <ThemePanel/>
     <div className="panel settings-panel"><h3>数据与隐私</h3><div className="setting-info"><HardDrive size={18}/><span>本地素材默认保存在本机工作空间。</span></div><div className="setting-info"><Cloud size={18}/><span>未经授权，不允许将项目素材发送至云端模型服务。</span></div></div>
   </div>
 }

@@ -219,6 +219,8 @@ def resolve_size(project_id: str | None, width: Any = None, height: Any = None,
         explicit = True
     size["source"] = "request" if explicit else ("project" if spec["saved"] else "default")
     size["project_id"] = project_id
+    # 定妆图按画幅挑尺寸（管线声明的 9:16 / 16:9 / 1:1）时要用到；不另开一次查询。
+    size["aspect_ratio"] = str(spec.get("aspect_ratio") or DEFAULT_SPEC["aspect_ratio"])
     return size
 
 

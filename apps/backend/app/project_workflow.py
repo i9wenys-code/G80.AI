@@ -3,7 +3,14 @@ import hashlib,json
 from fastapi import APIRouter,HTTPException
 from pydantic import BaseModel,Field
 from app.main import connect,now
-STAGES=[('create','新建作品','/projects'),('import','导入与整理','/project-files'),('assets','建立资产','/assets'),('script','剧本定稿','/director'),('boards','分镜设计','/storyboards'),('trial','试生产','/trial-production'),('production','正式生产','/production-center'),('edit','剪辑与验收','/delivery-center'),('release','发布与归档','/project-files')]
+# 与《短剧生产管线流程图》的 10 步对齐：剧本定稿之后先做资产信息提取，再建立资产。
+# 〔闸门〕是图里的质量闸门，只用来显示，不加额外判定。key 全部复用旧值，历史断点不会变孤儿。
+STAGES=[('create','新建作品','/projects'),('import','导入与整理','/project-files'),('script','剧本定稿与导演卡〔闸门〕','/director'),('extract','剧本资产信息提取','/assets'),('assets','建立资产','/assets'),('boards','场次调度与分镜','/storyboards'),('trial','代表镜头试拍〔止损闸门〕','/trial-production'),('production','正式生产','/production-center'),('edit','剪辑与导演审看〔质量闸门〕','/delivery-center'),('release','发布与归档','/project-files')]
+# 每个阶段的「依据」= 它读取的那几类内容。按阶段声明，不按下标切片：
+# 中间插一步，后面所有断点的 basis 都会变，整页集体变「待复核」，用户会以为数据坏了。
+# 这里仍是「截至本阶段的上游全集」，所以 create/import/script/boards…release 的摘要与旧版逐字节一致，
+# 只有 assets（旧顺序里排在 script 前面）换了口径——它当前是「进行中」，不会误报过期。
+DEPENDS={'create':('project',),'import':('project','content'),'script':('project','content','assets','director'),'extract':('project','content','director'),'assets':('project','content','director','assets'),'boards':('project','content','assets','director','boards'),'trial':('project','content','assets','director','boards','trial'),'production':('project','content','assets','director','boards','trial','production'),'edit':('project','content','assets','director','boards','trial','production','edit'),'release':('project','content','assets','director','boards','trial','production','edit','release')}
 router=APIRouter(prefix='/api/v1/projects/{project_id}/workflow',tags=['project-workflow'])
 with connect() as con:
     con.execute('''CREATE TABLE IF NOT EXISTS project_workflow_checkpoints(project_id TEXT NOT NULL,
@@ -39,16 +46,35 @@ def snapshot(con,pid):
     return [dict(r) for r in con.execute('SELECT * FROM project_workflow_checkpoints WHERE project_id=? ORDER BY stage_key',(pid,))]
 
 def workspace(con,pid):
+    from app.asset_extract import candidates
     p=project(con,pid);name=p['name'];episode=rows(con,'project_file_episodes',pid,name)
     refs=[dict(r) for r in con.execute('SELECT r.* FROM project_file_asset_refs r JOIN project_file_episodes e ON e.id=r.episode_id WHERE e.project_id=? ORDER BY r.episode_id,r.asset_id',(pid,))]
     assets=rows(con,'visual_assets',pid,name)
     content=[{'id':e['id'],'episode_no':e['episode_no'],'title':e['title'],'plot':e['plot'],'script':e['script']} for e in episode]
-    facts=[{k:p.get(k) for k in ('name','type','description')},content,[assets,refs],rows(con,'director_plans',pid,name),[rows(con,'storyboard_boards',pid,name),[(e['id'],e['board_id']) for e in episode]],rows(con,'trial_productions',pid,name),[rows(con,'production_runs',pid,name),rows(con,'batch_items',pid,name),rows(con,'project_media_refs',pid,name)],[rows(con,'editor_timelines',pid,name),rows(con,'quality_reviews',pid,name),rows(con,'agent_video_reviews',pid,name)],rows(con,'project_file_releases',pid,name)]
-    evidence=[f"类型：{p.get('type') or '未设置'}",f'{len(episode)} 集已保存文档',f'{len(assets)} 项目资产 / {len(refs)} 集资产引用',f'{sum(bool(e["script"].strip()) for e in episode)} 集有正文 / {len(facts[3])} 份导演方案',f'{len(facts[4][0])} 份已保存分镜',f'{len(facts[5])} 条试生产记录',f'{len(facts[6][0])} 次生产运行 / {len(facts[6][1])} 个批次项 / {len(facts[6][2])} 项素材引用',f'{len(facts[7][0])} 条剪辑时间轴 / {len(facts[7][1])} 条审核记录 / {len(facts[7][2])} 条视频技术检查',f'{sum(r["status"]=="ready" for r in facts[8])} 个已发布版本']
+    facts={'project':{k:p.get(k) for k in ('name','type','description')},'content':content,'assets':[assets,refs],
+           'director':rows(con,'director_plans',pid,name),
+           'boards':[rows(con,'storyboard_boards',pid,name),[(e['id'],e['board_id']) for e in episode]],
+           'trial':rows(con,'trial_productions',pid,name),
+           'production':[rows(con,'production_runs',pid,name),rows(con,'batch_items',pid,name),rows(con,'project_media_refs',pid,name)],
+           'edit':[rows(con,'editor_timelines',pid,name),rows(con,'quality_reviews',pid,name),rows(con,'agent_video_reviews',pid,name)],
+           'release':rows(con,'project_file_releases',pid,name)}
+    # 第 04 步的证据就是「正文里能抽出多少条候选」，读的是现算的结果，不另存一份。
+    try:
+        cand=candidates(con,pid)['counts'];extract=f"角色 {cand['character']} · 场景 {cand['scene']} · 道具 {cand['prop']} · 风格 {cand.get('style',0)} · 音频 {cand.get('audio',0)}"
+    except Exception:
+        extract='提读取不到（分集正文或数据库暂不可用）'
+    evidence={'create':f"类型：{p.get('type') or '未设置'}",'import':f'{len(episode)} 集已保存文档',
+              'script':f'{sum(bool(e["script"].strip()) for e in episode)} 集有正文 / {len(facts["director"])} 份导演方案',
+              'extract':extract,
+              'assets':f'{len(assets)} 项目资产 / {len(refs)} 集资产引用','boards':f'{len(facts["boards"][0])} 份已保存分镜',
+              'trial':f'{len(facts["trial"])} 条试生产记录',
+              'production':f'{len(facts["production"][0])} 次生产运行 / {len(facts["production"][1])} 个批次项 / {len(facts["production"][2])} 项素材引用',
+              'edit':f'{len(facts["edit"][0])} 条剪辑时间轴 / {len(facts["edit"][1])} 条审核记录 / {len(facts["edit"][2])} 条视频技术检查',
+              'release':f'{sum(r["status"]=="ready" for r in facts["release"])} 个已发布版本'}
     saved={r['stage_key']:r for r in snapshot(con,pid)};stages=[]
-    for i,(key,label,path) in enumerate(STAGES):
-        record=saved.get(key);basis=digest(facts[:i+1]);stale=bool(record and record['status']=='done' and record['basis']!=basis)
-        stages.append({'key':key,'label':label,'path':path,'status':record['status'] if record else 'todo','notes':record['notes'] if record else '', 'revision':record['revision'] if record else 0,'updated_at':record['updated_at'] if record else None,'stale':stale,'evidence':evidence[i],'basis':basis})
+    for key,label,path in STAGES:
+        record=saved.get(key);basis=digest([facts[k] for k in DEPENDS[key]]);stale=bool(record and record['status']=='done' and record['basis']!=basis)
+        stages.append({'key':key,'label':label,'path':path,'status':record['status'] if record else 'todo','notes':record['notes'] if record else '', 'revision':record['revision'] if record else 0,'updated_at':record['updated_at'] if record else None,'stale':stale,'evidence':evidence[key],'basis':basis})
     latest=max(saved.values(),key=lambda r:r['updated_at'],default=None)
     # 刚把某阶段标成「已完成」，页面还停在这一步，用户得自己找下一步：
     # 这时把焦点推到下一个未完成阶段；仍在进行中的阶段保持不动。

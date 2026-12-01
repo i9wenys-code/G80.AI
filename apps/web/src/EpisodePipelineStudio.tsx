@@ -80,10 +80,10 @@ export default function EpisodePipelineStudio(){
    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap'}}><h3 style={{margin:0}}>生产流程进度</h3><button className="outline-button" onClick={()=>refresh()} disabled={!pipeline||busy}><RefreshCw size={13}/> 刷新</button></div>
    {!pipeline?<p className="muted">创建流程后，这里会显示九个生产阶段及其验收状态。</p>:<>
     <p><b>{pipeline.project_name}</b> · {pipeline.episode_name} · {pipeline.execution_mode} · {pipeline.status}</p>
-    <div style={{height:8,background:'var(--border)',borderRadius:8,overflow:'hidden'}}><div style={{height:'100%',width:`${completed/pipeline.stages.length*100}%`,background:'var(--accent,#7666e8)'}}/></div>
+    <div style={{height:8,background:'var(--border)',borderRadius:8,overflow:'hidden'}}><div style={{height:'100%',width:`${completed/pipeline.stages.length*100}%`,background:'var(--ac-400)'}}/></div>
     <small>{completed} / {pipeline.stages.length} 个阶段已验收</small>
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(220px,1fr))',gap:10,marginTop:16}}>
-     {pipeline.stages.map((st,i)=><button key={st.id} onClick={()=>{setActive(st.id);setArtifacts(JSON.stringify(st.artifacts||{},null,2));setNotes(st.notes||'');setTaskPayload(st.id==='voice'?JSON.stringify({text:'请填写本集角色对白',voice_id:'C:/path/to/voice.onnx'},null,2):st.id==='edit'?JSON.stringify({timeline:{clips:[]},output:{aspect_ratio:'9:16',resolution:'1080p',fps:24}},null,2):'{}')}} className="outline-button" style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:12,textAlign:'left',borderColor:active===st.id?'var(--accent,#7666e8)':undefined}}>
+     {pipeline.stages.map((st,i)=><button key={st.id} onClick={()=>{setActive(st.id);setArtifacts(JSON.stringify(st.artifacts||{},null,2));setNotes(st.notes||'');setTaskPayload(st.id==='voice'?JSON.stringify({text:'请填写本集角色对白',voice_id:'C:/path/to/voice.onnx'},null,2):st.id==='edit'?JSON.stringify({timeline:{clips:[]},output:{aspect_ratio:'9:16',resolution:'1080p',fps:24}},null,2):'{}')}} className="outline-button" style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:12,textAlign:'left',borderColor:active===st.id?'var(--ac-400)':undefined}}>
       <span><b>{String(i+1).padStart(2,'0')} · {st.name}</b><small style={{display:'block',opacity:.7}}>{labels[st.status]||st.status}</small></span>
       {st.status==='completed'?<CheckCircle2 size={17}/>:st.status==='running'?<LoaderCircle size={17}/>:<Circle size={17}/>}
      </button>)}

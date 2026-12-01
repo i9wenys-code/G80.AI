@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json, os, sys, shutil, sqlite3, uuid, subprocess, re
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from pydantic import AliasChoices, BaseModel, Field
 APP_NAME = "80era API"
 
 from app.data_paths import DATA_ROOT, DB_PATH
+from app import identity_embeddings as identity
 DATA_ROOT.mkdir(parents=True, exist_ok=True)
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
@@ -163,7 +165,7 @@ def init_db():
             ts=now()
             seeds=[
               ("comfyui-custom","comfyui","ComfyUI 自定义工作流","image_video_audio","local","comfyui",None,1,"通过 API-format workflow 执行；模型由 ComfyUI 工作流决定"),
-              ("wan22-local","comfyui","Wan 2.2 14B Q4（本地工作流）","video","local","comfyui",None,1,"需用户配置匹配的 ComfyUI API 工作流与量化模型"),
+              ("wan22-local","comfyui","Wan 2.2 TI2V-5B（本地工作流）","video","local","comfyui",None,1,"Wan 2.2 TI2V-5B fp16 首帧图生视频；需绑定匹配的 ComfyUI 工作流"),
               ("ltx-fast-local","comfyui","LTX Fast（本地工作流）","video","local","comfyui",None,1,"需用户配置匹配的 ComfyUI API 工作流"),
               ("gpt-image-cloud","openai","GPT Image（云端适配待配置）","image","cloud","openai_images",None,0,"需配置官方 API 能力、模型 ID 和授权；当前版本不执行图像生成"),
               ("minimax-video-cloud","minimax","MiniMax 视频（云端适配待配置）","video","cloud","minimax_video",None,0,"需按账号可用 API 产品配置适配器；当前版本不执行视频生成"),
@@ -180,7 +182,21 @@ with connect() as con:
     project_links.init_tables(con)
 MEDIA_ROOT=DATA_ROOT/"media_uploads"
 MEDIA_ROOT.mkdir(parents=True,exist_ok=True)
-app=FastAPI(title=APP_NAME,version="0.44.0")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """启动钩子：配置允许时在后台把 ComfyUI 拉起来，不阻塞 API 就绪。"""
+    from app.comfy_service import autostart_in_background
+    autostart_in_background()
+    # 上次没跑完的批量补图：把「跑到一半」的那张标成结果未知，不假装成功也不自动重跑。
+    try:
+        from app.asset_image_batches import recover_interrupted
+        recover_interrupted()
+    except Exception as exc:  # noqa: BLE001  补图批次不该拦住后端启动
+        print(f"[asset-image-batches] recover failed: {exc}", flush=True)
+    yield
+
+
+app=FastAPI(title=APP_NAME,version="0.44.0",lifespan=_lifespan)
 # V2.0 模型中心：独立模块挂载，避免继续膨胀本文件（模型 CRUD + 工作流绑定 + 节点探测）
 from app.model_center import router as model_center_router
 app.include_router(model_center_router)
@@ -226,6 +242,9 @@ app.include_router(script_studio_router)
 from app.visual_assets import router as visual_assets_router, init_tables as init_visual_asset_tables
 init_visual_asset_tables()
 app.include_router(visual_assets_router)
+# 云端出网统一入口：授权、限额、原样错误、调用记账（cloud_spend 表）
+from app import cloud_adapters
+cloud_adapters.init_tables()
 # 分镜：真实模型拆镜 + 可持久化镜头清单（每镜稳定 id，供资产绑定与试生产引用）
 from app.storyboards import router as storyboards_router, init_tables as init_storyboard_tables
 init_storyboard_tables()
@@ -238,6 +257,9 @@ from app.director import router as director_router
 app.include_router(director_router)
 from app.project_workflow import router as project_workflow_router
 app.include_router(project_workflow_router)
+# 流程第 04 步：从已定稿的正文里抽角色/场景/道具候选，只读；建立资产要人点一下
+from app.asset_extract import router as asset_extract_router
+app.include_router(asset_extract_router)
 # 项目参数表：画幅/宽高/帧率/目标时长/单镜均长/禁用元素的唯一来源（试生产、批量、剪辑都读它）
 from app.project_spec import router as project_spec_router, init_tables as init_project_spec_tables, save_spec as save_project_spec
 init_project_spec_tables()
@@ -264,6 +286,8 @@ from app.lip_review import router as lip_review_router
 app.include_router(lip_review_router)
 from app.lip_repair import router as lip_repair_router
 app.include_router(lip_repair_router)
+from app.lipsync_capability import router as lipsync_capability_router
+app.include_router(lipsync_capability_router)
 from app.continuity_review import router as continuity_review_router
 app.include_router(continuity_review_router)
 from app.project_restore_drill import router as project_restore_drill_router
@@ -281,6 +305,21 @@ app.include_router(handoff_sheet_router)
 # A5：资产定妆图生成——本地 ComfyUI 工作流或云端 OpenAI 兼容接口，写回资产仍走同一套锁定规则。
 from app.asset_portrait import router as asset_portrait_router
 app.include_router(asset_portrait_router)
+# A7：图片档案——每张图一条记录（模型、提示词、参考图、版本、审核、锁定），
+# 生成链路写进来，视频参考图按档案取。必须先于生成模块导入，生成完要顺手登记。
+from app.asset_images import router as asset_images_router
+app.include_router(asset_images_router)
+# A8：图片资产总览——八类各多少张、哪类缺图、镜头缺哪些关键帧。只读盘点，不生成不改状态。
+from app.asset_overview import router as asset_overview_router
+app.include_router(asset_overview_router)
+# A9：缺图批量补图——总览里「资产缺图」的一组排成队列串行生成。走单张生成的同一条链路，
+# 产物照样一律 pending；锁定 / 待审核的资产按规则跳过，不替人做审核决定。
+from app.asset_image_batches import router as asset_image_batches_router
+app.include_router(asset_image_batches_router)
+# A6：ComfyUI 本地服务——随工作台自动拉起 / 手动启停，状态如实探测（连不上就说连不上）。
+# 自动启动挂在上面 FastAPI 的 lifespan 上，这里只挂接口。
+from app.comfy_service import router as comfy_service_router
+app.include_router(comfy_service_router)
 app.mount("/media",StaticFiles(directory=str(MEDIA_ROOT)),name="media")
 AUDIO_ROOT=DATA_ROOT/"audio"
 AUDIO_ROOT.mkdir(parents=True,exist_ok=True)
@@ -575,10 +614,23 @@ def plan_model_route(body:dict[str,Any]):
     if requested_mode=="cloud" and row["execution_mode"]!="cloud":
         raise HTTPException(400,"selected model is not cloud")
     if row["execution_mode"]=="cloud":
-        env_key={"openai":"OPENAI_API_KEY","minimax":"MINIMAX_API_KEY"}.get(row["provider_id"])
-        if not env_key or not os.environ.get(env_key):
-            return {"accepted":False,"status":"blocked_provider_unconfigured","model_id":model_id,"reason":f"请在 Windows 环境变量中配置 {env_key or 'Provider credentials'}"}
-        return {"accepted":False,"status":"blocked_adapter_not_implemented","model_id":model_id,"reason":"云端模型适配器尚未实现；当前不会发起计费请求。"}
+        from app import cloud_adapters
+        state=cloud_adapters.provider_state(row["provider_id"])
+        kind={"image":"image","audio":"tts","tts":"tts","text":"text","video":None}.get(row["modality"])
+        if not state.get("configured"):
+            return {"accepted":False,"status":"blocked_provider_unconfigured","model_id":model_id,
+                    "reason":(state.get("reason") or "云端 Provider 未配置")+"；当前不会发起计费请求。"}
+        if kind is None:
+            return {"accepted":False,"status":"blocked_adapter_not_implemented","model_id":model_id,
+                    "reason":f"该 Provider 的「{row['modality']}」能力还没有适配器；当前不会发起计费请求。"}
+        slot=state[kind]
+        if not slot.get("supported"):
+            return {"accepted":False,"status":"blocked_adapter_not_implemented","model_id":model_id,
+                    "reason":(slot.get("reason") or f"该 Provider 没有兼容的 {kind} 适配器")+"；当前不会发起计费请求。"}
+        return {"accepted":True,"status":"ready_for_cloud_adapter","model_id":model_id,
+                "provider_id":row["provider_id"],"adapter":kind,"endpoint":slot["path"],
+                "execution_mode":"cloud","requires_confirmation":True,
+                "reason":"路由可用。真正发请求要带计费确认：语音走 /api/v1/voice/generate，图像走定妆图云端生成。"}
     if row["adapter"]=="comfyui" and not row["workflow_path"]:
         return {"accepted":False,"status":"blocked_workflow_missing","model_id":model_id,"reason":"请先配置此模型的 ComfyUI API-format workflow。"}
     return {"accepted":True,"status":"ready_for_local_worker","model_id":model_id,"provider_id":row["provider_id"],"execution_mode":"local"}
@@ -627,7 +679,17 @@ def create_task(body:TaskCreate):
             model=con.execute("SELECT * FROM model_registry WHERE id=? AND enabled=1",(body.model_id,)).fetchone()
         if not model: raise HTTPException(404,"enabled model not found")
         if model["execution_mode"]=="cloud":
-            raise HTTPException(501,"Cloud model adapter is not implemented in this release; no paid request was sent")
+            # 云端不再走通用任务队列：各能力有自己的接口（语音 /voice/generate、图像 / 定妆图）。
+            from app import cloud_adapters
+            state=cloud_adapters.provider_state(model["provider_id"])
+            kind={"image":"image","audio":"tts","tts":"tts","text":"text"}.get(model["modality"])
+            slot=state.get(kind or "",{})
+            if kind and slot.get("supported") and state.get("configured"):
+                raise HTTPException(400,f"云端 {kind} 不走通用任务队列；已配置好 {state['name']}"
+                                        f"（{state['base_url']}），请用对应接口发起，以便逐次确认计费。")
+            raise HTTPException(400,(slot.get("reason") or state.get("reason")
+                                     or f"该 Provider 的 {model['modality']} 能力没有可用适配器")
+                                +"；没有发送请求，也没有产生费用。")
         if model["execution_mode"]!="local": raise HTTPException(400,"model execution mode mismatch")
         if body.task_type=="comfyui_workflow" and not payload.get("workflow") and model["workflow_path"]:
             payload["workflow"]=json.loads(Path(model["workflow_path"]).read_text(encoding="utf-8"))
@@ -1246,15 +1308,20 @@ def _face_crop_and_hash(path:Path)->dict[str,Any]:
     """Return a coarse face-crop perceptual hash; this is not biometric identity recognition."""
     try:
         import cv2
-        import numpy as np
     except Exception as exc:
         return {"available":False,"reason":f"opencv_unavailable: {str(exc)[:120]}"}
+    if not hasattr(cv2,"CascadeClassifier"):
+        return {"available":False,"reason":"cv2 缺少 CascadeClassifier（精简版 opencv）"}
+    cascade_file=Path(cv2.data.haarcascades)/"haarcascade_frontalface_default.xml"
+    if not cascade_file.is_file():
+        # 打包版 cv2 未带 haarcascade 文件时，CascadeClassifier 会构造出空检测器，
+        # 以前只报 face_detector_unavailable，看不出是「文件没带」还是「图坏了」。
+        return {"available":False,"reason":f"缺少人脸检测器 {cascade_file.name}（应位于 {cascade_file}）"}
     image=cv2.imread(str(path))
     if image is None: return {"available":False,"reason":"image_decode_failed"}
     height,width=image.shape[:2]
     gray=cv2.cvtColor(image,cv2.COLOR_BGR2GRAY)
-    cascade_path=str(Path(cv2.data.haarcascades)/"haarcascade_frontalface_default.xml")
-    detector=cv2.CascadeClassifier(cascade_path)
+    detector=cv2.CascadeClassifier(str(cascade_file))
     if detector.empty(): return {"available":False,"reason":"face_detector_unavailable","width":width,"height":height}
     faces=detector.detectMultiScale(gray,scaleFactor=1.1,minNeighbors=5,minSize=(40,40))
     if len(faces)==0:
@@ -1270,41 +1337,153 @@ def _face_crop_and_hash(path:Path)->dict[str,Any]:
     return {"available":True,"face_found":True,"face_count":int(len(faces)),"width":width,"height":height,
             "face_box":{"x":int(x),"y":int(y),"width":int(w),"height":int(h)},"dhash":f"{value:016x}"}
 
+def _media_and_path(media_id:str)->tuple[dict[str,Any]|None,Path|None]:
+    with connect() as con:
+        row=con.execute("SELECT * FROM media_assets WHERE id=?",(media_id,)).fetchone()
+    if not row: return None,None
+    data=dict(row)
+    return data,MEDIA_ROOT/str(data["stored_name"])
+
+def _reference_views(character:dict[str,Any])->list[dict[str,str]]:
+    """角色参考图组：主图 + 多角度图，按 media_id 去重保序。"""
+    entries:list[dict[str,str]]=[];seen:set[str]=set()
+    primary=str(character.get("reference_media_id","")).strip()
+    if primary:
+        entries.append({"view":"primary","media_id":primary});seen.add(primary)
+    for item in character.get("reference_views") or []:
+        if not isinstance(item,dict): continue
+        mid=str(item.get("media_id","")).strip()
+        if not mid or mid in seen: continue
+        entries.append({"view":str(item.get("view","")).strip() or "view","media_id":mid});seen.add(mid)
+    return entries
+
+def _coarse_score(reference:dict[str,Any],candidate:dict[str,Any])->int:
+    a=int(reference["dhash"],16);b=int(candidate["dhash"],16)
+    return round((1-(a^b).bit_count()/64)*100)
+
+def _rate_views(method:str,score:float|int,limits:dict[str,float])->str:
+    """把分数翻成「建议看哪一步」的状态，注意这不是身份结论。"""
+    if method=="face_embedding":
+        if score>=limits["match"]: return "likely_same_person"
+        return "review_required" if score>=limits["review"] else "likely_different_person"
+    return "coarse_match" if score>=65 else "review_required"
+
+@app.get("/api/v1/continuity/identity-capability")
+def continuity_identity_capability():
+    """身份比对能力探测：装了人脸嵌入就说装了，没装就明说缺什么。"""
+    return identity.capability()
+
 @app.post("/api/v1/continuity/visual-check")
 def continuity_visual_check(body:dict[str,Any]):
+    """镜头帧 vs 角色参考图组，逐个视角打分。
+
+    有 insightface + buffalo_l 时走人脸嵌入（余弦相似度）；没有时退回 Haar + dHash 粗筛，
+    并在 `embedding.reason` 里写清缺什么。任何情况下 `identity_verified` 都是 false：
+    相似度高只代表「大概率同一人」，不代表身份已核验。
+    """
     character_id=str(body.get("character_id","")).strip()
     shot_media_id=str(body.get("shot_media_id","")).strip()
     if not character_id or not shot_media_id: raise HTTPException(400,"character_id and shot_media_id are required")
     with connect() as con:
         row=con.execute("SELECT data FROM continuity_characters WHERE id=?",(character_id,)).fetchone()
-        shot=con.execute("SELECT * FROM media_assets WHERE id=?",(shot_media_id,)).fetchone()
     if not row: raise HTTPException(404,"character not found")
-    if not shot: raise HTTPException(404,"shot media not found")
     character=json.loads(row["data"])
-    ref_id=str(character.get("reference_media_id","")).strip()
-    if not ref_id: raise HTTPException(400,"character has no primary reference image")
-    with connect() as con: ref=con.execute("SELECT * FROM media_assets WHERE id=?",(ref_id,)).fetchone()
-    if not ref: raise HTTPException(404,"character reference media not found")
-    ref_path=MEDIA_ROOT/ref["stored_name"];shot_path=MEDIA_ROOT/shot["stored_name"]
-    if not ref_path.is_file() or not shot_path.is_file(): raise HTTPException(404,"reference or shot image file is missing")
-    reference=_face_crop_and_hash(ref_path);candidate=_face_crop_and_hash(shot_path)
+    entries=_reference_views(character)
+    if not entries: raise HTTPException(400,"character has no reference image")
+    shot,shot_path=_media_and_path(shot_media_id)
+    if not shot: raise HTTPException(404,"shot media not found")
+    if shot_path is None or not shot_path.is_file(): raise HTTPException(404,"shot image file is missing")
+    refs=[]
+    for entry in entries:
+        media,path=_media_and_path(entry["media_id"])
+        refs.append({**entry,"media":media,"path":path})
+    if not any(r["path"] is not None and r["path"].is_file() for r in refs):
+        raise HTTPException(404,"character reference media not found")
+
+    # 粗筛总是算：嵌入不可用时它是唯一依据，可用时用来解释「脸在哪、检测到几张」。
+    shot_analysis=_face_crop_and_hash(shot_path)
+    provider,provider_report=identity.choose_provider()
+    limits=identity.thresholds()
+    shot_embedding=provider.embed_cached(shot_path) if provider is not None else None
+    views=[]
+    for ref in refs:
+        view={"view":ref["view"],"label":identity.view_label(ref["view"]),"media_id":ref["media_id"],
+              "status":"","score":None,"method":"","message":""}
+        if ref["media"] is None:
+            view.update(status="unavailable",message="参考图记录不存在")
+            views.append(view);continue
+        if ref["path"] is None or not ref["path"].is_file():
+            view.update(status="unavailable",message="参考图文件缺失")
+            views.append(view);continue
+        coarse=_face_crop_and_hash(ref["path"])
+        view["analysis"]={k:v for k,v in coarse.items() if k!="dhash"}
+        if provider is None:
+            view["method"]="coarse_dhash"
+            if not coarse.get("available"):
+                view.update(status="unavailable",message=coarse.get("reason") or "参考图检测不可用")
+            elif not coarse.get("face_found"):
+                view.update(status="review_required",message="参考图未检测到清晰人脸，请人工检查或补一张正面近景。")
+            elif not shot_analysis.get("available"):
+                view.update(status="unavailable",message=shot_analysis.get("reason") or "镜头图检测不可用")
+            elif not shot_analysis.get("face_found"):
+                view.update(status="review_required",message="镜头图未检测到清晰人脸，请人工检查或补一张正面近景。")
+            else:
+                score=_coarse_score(coarse,shot_analysis)
+                view.update(status=_rate_views("coarse_dhash",score,limits),score=score,message=(
+                    "粗略视觉哈希相似度，仅用于筛查。" if score>=65 else "粗略视觉哈希差异较大，建议人工复核脸型、角度、光线及参考图质量。"))
+        else:
+            view["method"]="face_embedding"
+            if not shot_embedding.get("ok"):
+                view.update(status="unavailable",message=shot_embedding.get("reason") or "镜头图嵌入失败")
+            elif not shot_embedding.get("face_found"):
+                view.update(status="review_required",message="镜头图未检测到清晰人脸，请人工检查或补一张正面近景。")
+            else:
+                ref_embedding=provider.embed_cached(ref["path"])
+                if not ref_embedding.get("ok"):
+                    view.update(status="unavailable",message=ref_embedding.get("reason") or "参考图嵌入失败")
+                elif not ref_embedding.get("face_found"):
+                    view.update(status="review_required",message="参考图未检测到清晰人脸，请人工检查或补一张正面近景。")
+                else:
+                    value=identity.cosine(ref_embedding["vector"],shot_embedding["vector"])
+                    if value is None:
+                        view.update(status="unavailable",message="嵌入向量为空，无法比对")
+                    else:
+                        score=round(max(0.0,min(1.0,value))*100)
+                        view.update(status=_rate_views("face_embedding",value,limits),score=score,
+                                    similarity=round(value,4),
+                                    message="嵌入相似度高于判定线，建议再核对脸型、痣与发际线。" if value>=limits["match"]
+                                    else "嵌入相似度处在灰区，请人工比对角度、光线与妆容。" if value>=limits["review"]
+                                    else "嵌入相似度明显偏低，请确认是否换人、换设定或参考图不对。")
+        views.append(view)
+
+    scored=[v for v in views if v.get("score") is not None]
+    best=max(scored,key=lambda v:v["score"]) if scored else None
+    method=("face_embedding" if provider is not None else "opencv_haar_face_detection_plus_face_crop_dhash")
     result={"character_id":character_id,"character_name":character.get("name",""),"shot_media_id":shot_media_id,
-      "reference_analysis":{k:v for k,v in reference.items() if k!="dhash"},
-      "shot_analysis":{k:v for k,v in candidate.items() if k!="dhash"},
-      "analysis_method":"opencv_haar_face_detection_plus_face_crop_dhash",
+      "shot_analysis":{k:v for k,v in shot_analysis.items() if k!="dhash"},
+      "views":views,"reference_views":len(views),"scored_views":len(scored),
+      "method":method,"analysis_method":method,
+      "embedding":{"available":provider is not None,
+                   "provider":getattr(provider,"name","") if provider else "",
+                   "model":getattr(provider,"model","") if provider else "",
+                   "reason":"" if provider is not None else next((p.get("reason","") for p in provider_report if not p.get("available")),""),
+                   "thresholds":limits,"providers":provider_report},
+      "coarse_fallback":identity.coarse_available(),
       "identity_verified":False,
-      "limitations":"这是基于人脸检测和感知哈希的粗筛，不是人脸身份识别或生物特征验证；姿态、光线、妆容、画风和分辨率都会影响结果。"}
-    if not reference.get("available") or not candidate.get("available"):
-        result.update({"status":"unavailable","similarity_score":None,"message":reference.get("reason") or candidate.get("reason") or "视觉检测不可用"})
-    elif not reference.get("face_found") or not candidate.get("face_found"):
-        result.update({"status":"review_required","similarity_score":None,"message":"参考图或镜头图未检测到清晰人脸，请人工检查或上传正面近景。"})
+      "limitations":("嵌入相似度不是身份核验：同一人不同妆造会掉分，双胞胎或撞脸会偏高；判定线未在本机素材上校准，请结合人工复核。"
+                     if provider is not None else
+                     "这是基于人脸检测和感知哈希的粗筛，不是人脸身份识别或生物特征验证；姿态、光线、妆容、画风和分辨率都会影响结果。")}
+    if best is None:
+        needs_review=[v for v in views if v["status"]=="review_required"]
+        if needs_review:
+            result.update({"status":"review_required","similarity_score":None,
+              "message":"没有可计算的分数："+"；".join(f"{v['label']}：{v['message']}" for v in needs_review)[:400]})
+        else:
+            result.update({"status":"unavailable","similarity_score":None,
+              "message":"没有可用于比对的视角：请确认镜头图与至少一张参考图都有人脸。"})
     else:
-        a=int(reference["dhash"],16);b=int(candidate["dhash"],16)
-        distance=(a^b).bit_count()
-        score=round((1-distance/64)*100)
-        result.update({"status":"coarse_match" if score>=65 else "review_required",
-          "similarity_score":score,"hash_distance":distance,
-          "message":"粗略视觉哈希相似度，仅用于筛查；不能据此认定人物身份相同。" if score>=65 else "粗略视觉哈希差异较大，建议人工复核脸型、角度、光线及参考图质量。"})
+        result.update({"status":best["status"],"similarity_score":best["score"],"best_view":best["view"],
+                       "message":f"最接近的是「{best['label']}」：{best['score']}/100。{best['message']}"})
     return result
 
 @app.post("/api/v1/continuity/analyze")
@@ -1714,25 +1893,89 @@ def _create_voice_task(line:dict, project_name:str, provider:str):
                     (tid,"piper_tts","queued","local",json.dumps(payload,ensure_ascii=False),ts,ts))
     return {"line_id":payload["line_id"],"task_id":tid,"status":"queued","character":payload["character"],"text":payload["text"]}
 
+@app.get("/api/v1/voice/cloud-capability")
+def voice_cloud_capability():
+    from app import cloud_adapters
+    return cloud_adapters.capabilities()
+
+@app.get("/api/v1/cloud/spend")
+def cloud_spend(limit:int=50):
+    from app import cloud_adapters
+    return cloud_adapters.spend_summary(limit)
+
 @app.post("/api/v1/voice/generate")
 def generate_voice(body:dict[str,Any]):
     mode=body.get("execution_mode","local")
     if mode not in {"local","cloud","hybrid"}: raise HTTPException(400,"invalid execution_mode")
-    if mode in {"cloud","hybrid"}:
-        if not body.get("cloud_upload_authorized"): raise HTTPException(400,"cloud voice generation requires explicit text and voice-data authorization")
-        raise HTTPException(501,"云端 TTS Provider 尚未实现；没有发送文本，也没有产生费用。请先选择本地模式。")
     lines=body.get("lines",[])
     if not isinstance(lines,list) or not lines: raise HTTPException(400,"至少需要一条对白")
-    if body.get("provider","local-tts") not in {"local-tts","piper"}:
-        raise HTTPException(400,"当前仅支持本地 Piper TTS Worker")
+    provider=str(body.get("provider","local-tts"))
+    local_provider=provider in {"local-tts","piper"}
+    if mode=="local" and not local_provider:
+        # 明确拒绝，而不是「顺手」发一次云端请求：用户选的是本地。
+        raise HTTPException(400,f"执行模式是本地，但 provider 填的是 {provider}；"
+                                f"想用云端请把 execution_mode 改成 cloud，并勾选计费授权。")
+    if mode in {"cloud","hybrid"} or not local_provider:
+        return _cloud_voice(lines,body,provider)
     created=[_create_voice_task(x,str(body.get("project_name","80era 配音项目")),"piper") for x in lines]
     return {"status":"queued","provider":"piper","lines":created,
             "message":"对白已进入本地 Piper Worker 队列。启动 Worker 并配置 PIPER_EXECUTABLE 与音色模型后生成 WAV。"}
 
+def _cloud_voice(lines:list[dict],body:dict[str,Any],provider:str):
+    """云端 TTS：逐条真发请求，任何一条失败就停下并带上原文。
+
+    不打包成一个「全部成功」的汇总——第 3 条失败时前 2 条已经花了钱，必须逐条报清。
+    """
+    from app import cloud_adapters
+    if body.get("execution_mode","local")=="cloud" and not body.get("cloud_upload_authorized"):
+        raise HTTPException(400,"云端配音需要明确授权：会把这批对白文本发到供应商并可能产生费用。")
+    authorized=bool(body.get("cloud_upload_authorized"))
+    provider_id=str(body.get("provider") or body.get("provider_id") or "")
+    if provider_id not in {"openai","custom","minimax"}:
+        raise HTTPException(400,"云端配音需要指定 provider：openai / custom / minimax")
+    model=str(body.get("cloud_model") or "")
+    voice=str(body.get("voice") or body.get("voice_id") or "alloy")
+    done=[];pending=[]
+    for idx,line in enumerate(lines):
+        if not isinstance(line,dict) or not str(line.get("text","")).strip():
+            raise HTTPException(400,f"第 {idx+1} 条对白文本为空")
+        try:
+            result=cloud_adapters.synthesize_speech(
+                provider_id,str(line["text"]),voice=str(line.get("voice_id") or voice),
+                model=model,speed=float(line.get("speed",body.get("speed",1)) or 1),
+                authorized=authorized,purpose="voice_generate",
+                name=f"{line.get('character') or '配音'}-{idx+1}")
+        except cloud_adapters.CloudError as exc:
+            pending=[{"line_id":x.get("line_id",""),"text":x.get("text","")} for x in lines[idx:]]
+            head=(f"第 {idx+1} 条失败，后面的 {len(pending)} 条没有发送。" if done
+                  else "没有生成任何音频。")
+            busy={"status":"partial" if done else "failed","provider":provider_id,
+                  "lines":done,"not_sent":pending,"uncertain":exc.uncertain,
+                  "error":str(exc),"message":f"{head}{str(exc)}"}
+            raise HTTPException(exc.status,busy) from exc
+        done.append({**result,"line_id":line.get("line_id","")})
+    return {"status":"ok","provider":provider_id,"lines":done,
+            "message":f"已生成 {len(done)} 条云端配音，都存进了媒体库（media_assets）；任务记录见 /api/v1/cloud/spend。"}
+
 @app.post("/api/v1/voice/preview")
 def preview_voice(body:dict[str,Any]):
-    if body.get("provider") not in {"local-tts","piper"}:
-        raise HTTPException(501,"云端音色试听适配器尚未实现；未发起远端请求。")
+    provider=str(body.get("provider","local-tts"))
+    if provider not in {"local-tts","piper"}:
+        from app import cloud_adapters
+        if provider not in {"openai","custom","minimax"}:
+            raise HTTPException(400,"provider 只能是 local-tts / piper / openai / custom / minimax")
+        try:
+            result=cloud_adapters.synthesize_speech(
+                provider,str(body.get("text","你好，这里是角色声音试听。")),
+                voice=str(body.get("voice") or body.get("voice_id") or "alloy"),
+                model=str(body.get("cloud_model") or ""),speed=float(body.get("speed",1) or 1),
+                authorized=bool(body.get("cloud_upload_authorized")),
+                purpose="voice_preview",name="试听",timeout=60)
+        except cloud_adapters.CloudError as exc:
+            raise HTTPException(exc.status,str(exc)) from exc
+        return {"status":"ok","provider":provider,"media_id":result["media_id"],"url":result["url"],
+                "bytes":result["bytes"],"today":result["today"],
+                "message":"试听音频已生成并存入媒体库，可在下方播放器里直接听。"}
     line=_create_voice_task({"line_id":"preview-"+str(uuid.uuid4()),"character":"试听",
                              "text":body.get("text","你好，这里是角色声音试听。"),
                              "voice_id":body.get("voice_id",""),"speed":body.get("speed",1)},

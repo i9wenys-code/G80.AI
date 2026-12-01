@@ -5,6 +5,14 @@ from app.main import app,connect
 from app import project_files as pf
 client=TestClient(app,base_url='http://127.0.0.1:8000')
 
+if not hasattr(hashlib,'file_digest'):
+    # 沙箱是 Python 3.10；发布版固定 3.13，file_digest 是 3.11 才有的。只给沙箱补等价实现。
+    def _file_digest(stream,algo,_h=hashlib):
+        h=_h.new(algo) if isinstance(algo,str) else algo
+        for chunk in iter(lambda:stream.read(1024*1024),b''):h.update(chunk)
+        return h
+    hashlib.file_digest=_file_digest
+
 @pytest.fixture
 def project(tmp_path,monkeypatch):
     monkeypatch.setattr(pf,'RELEASE_ROOT',tmp_path/'releases')
@@ -24,7 +32,7 @@ def publish(pid,**patch):
 
 def test_checkpoint_resume_conflict_and_content_race(project):
     pid=project
-    d=flow(pid);assert len(d['stages'])==9 and d['current_stage']=='create'
+    d=flow(pid);assert len(d['stages'])==10 and d['current_stage']=='create'
     assert all(s['status']=='todo' for s in d['stages'])
     assert checkpoint(pid,'import',notes='从第二集继续').status_code==200
     assert flow(pid)['current_stage']=='import'
@@ -110,7 +118,7 @@ def test_current_stage_moves_to_next_todo_after_done(project):
 
 def test_all_done_keeps_last_stage_current(project):
     pid=project
-    for key in ('create','import','assets','script','boards','trial','production','edit','release'):
+    for key in ('create','import','script','extract','assets','boards','trial','production','edit','release'):
         assert checkpoint(pid,key,status='done').status_code==200
     d=flow(pid)
     assert all(s['status']=='done' for s in d['stages'])
