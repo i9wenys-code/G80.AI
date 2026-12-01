@@ -37,8 +37,13 @@ python run_api.py            # http://127.0.0.1:8000
 # 前端
 cd apps/web
 npm install
+Copy-Item .env.example .env
 npm run dev                  # http://127.0.0.1:5173
 ```
+
+外部工具和本地 Python 解释器的路径都在环境变量里（见 `apps/backend/.env.example`）。
+代码里的默认值是作者机器上的路径，换机器必须改，否则口型 / 对白 / 视觉复核这些
+依赖本地模型的环节会报「缺少本机 Python 或权重」。
 
 桌面壳（需要 .NET 8）：
 
